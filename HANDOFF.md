@@ -1,17 +1,16 @@
-# HANDOFF: RimWorld Mod Manager (milestone 5)
+# HANDOFF (single file, replaced each milestone)
 
-Single handoff file. If you are a new model/session picking this up, read this file, and replace it (do not add a second one) at the next milestone. Repo: private, `holdenmchneil-lgtm/rimworld-modmgr`, branch `master`. Local path: `E:\Games\Rimworld\modmanager\rimworld-modmgr`.
+## Milestone 6 (latest)
+Changes:
+- DLC exclude now sends Steam's real parameter `excluded_appids_required_for_use[]=<DLC appid>` (was `excludedtags`, which did nothing). `DLC_APPIDS` in `src/core/workshop.js`. Anomaly 2380740 and Odyssey 3022790 are confirmed from Steam's own URL. Royalty 1149640, Ideology 1392840 and Biotech 1826140 are from memory and UNVERIFIED. The user reports Steam's own collections filter does not seem to work, so this may have no effect on collections even though the request is identical to Steam's.
+- "Most popular" for collections is ranked by us (`popularCollections` in workshop.js): pool of up to 5 Steam pages (150 items, sequential, 10 min cache). All time uses the `toprated` source. A time frame uses `lastupdated` and keeps items updated inside the window. Each item is enriched via GetPublishedFileDetails (`lifetime_favorited`). Score = (stars, 3 if unknown) * log10(1 + favorites). Text searches keep Steam's ordering.
+- Star rating is parsed from the tile's `img.fileRating` src with `starRating()`. The filename format is UNVERIFIED (null if it does not match). Cards show stars and favorites via `statLine`.
+- Manual game executable: Settings > Game executable (Browse / Auto-detect). Stored as `exePath` in settings.json. `game:launch` uses it if it exists, otherwise `findExe`. `settings:get` returns `detectedExe`.
+- Tests: 39 passing.
 
-## Goal (from the user)
-Windows desktop app (Electron) to download, enable/disable and order RimWorld mods and modlists on a **GOG** install, search with the normal filters, pull from **all sources** (Steam Workshop, GitHub, Ludeon forums, Nexus), and cross-check which platforms each mod exists on (Mod A on all, Mod B only on forums + Nexus). **Modlists and Workshop collections must be interchangeable.** Mods and modlists/collections are browsed separately (Browse mods tab vs Modlists tab). Clicking a mod/collection/list shows its description and details. A launch button starts the game exe from the configured RimWorld folder.
+Still unverified live (the build sandbox cannot reach Steam): SteamCMD download path and output wording, anonymous login for RimWorld, Steam API shapes, collection browse markup, `toprated` sort value, DLC filter params, star image filename, launch button, GOG detection.
 
-## Decisions
-- Electron, vanilla JS renderer, CommonJS, no bundler. Windows only.
-- Workshop downloads: SteamCMD anonymous login (`+login anonymous +workshop_download_item 294100 <id>`), copied into `<game>/Mods/<id>`. SteamCMD auto-downloaded from Valve (path overridable in Settings). GOG has no Steam client, so `Config/ModsConfig.xml` is written directly (`.bak` kept).
-- Core logic is plain Node in `src/core` (no Electron imports) so it unit tests anywhere.
-- **Modlist = collection.** Entries are `{packageId, name, workshopId}`. A collection saved as a list has empty `packageId`s; `planList` matches by workshopId against installed mods and `fillPackageIds` completes the stored list the first time it is loaded. Steam cannot create collections from outside its website, so "export" = copy Workshop links (`lists:workshopLinks`) / JSON export.
-- Detail views share one shape `{kind, id, title, image, author, url, meta[[k,v]], description, tags, items?, links?}` rendered by `renderDetail` in `renderer.js`. Kinds: `workshop`, `collection`, `github`, `local`, `list`.
-- Setup note for the user: Node v26 broke Electron's install script, so the binary was placed by hand (zip from GitHub releases into `node_modules/electron/dist` + `path.txt`). Node 22/24 LTS avoids this.
+Next ideas: speed options (bigger batches, parallel SteamCMD, per-item checkboxes in the collection dialog), Ludeon forums and Nexus providers, update checking, incompatibleWith validation, packaging.
 
 ## Milestone 5 (this one): DLC exclude, Steam-style collection sorts, hover preview
 - **Exclude DLC** multi-select (`#wsDlc`, `#clDlc`; Royalty, Ideology, Biotech, Anomaly, Odyssey) on Browse mods (Workshop only, hidden for GitHub) and Workshop collections. Sent as Steam `excludedtags[i]` in `workshop.buildUrl`. **Unverified live**: the tag names come from the Required DLC list on the RimWorld workshop page and `excludedtags` is the parameter I believe Steam uses. If ticking a box changes nothing or empties the list, check the real filter form's parameter names.

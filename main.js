@@ -60,13 +60,21 @@ function handle(channel, fn) {
 const log = (line) => win && !win.isDestroyed() && win.webContents.send('dl:log', line);
 
 // ---------- settings / detection ----------
-handle('settings:get', () => ({ ...loadSettings(), configFile: paths.modsConfigPath() }));
+handle('settings:get', () => {
+  const s = loadSettings();
+  return { ...s, configFile: paths.modsConfigPath(), detectedExe: paths.isGameDir(s.gameDir) ? paths.findExe(s.gameDir) : '' };
+});
 handle('settings:set', (patch) => {
   const s = { ...loadSettings(), ...patch };
   saveSettings(s);
   return s;
 });
 handle('gog:detect', () => paths.detectGog());
+handle('dialog:exe', async () => {
+  const s = loadSettings();
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], defaultPath: s.gameDir || undefined, filters: [{ name: 'Game executable', extensions: ['exe'] }] });
+  return r.canceled ? null : r.filePaths[0];
+});
 handle('dialog:folder', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
   return r.canceled ? null : r.filePaths[0];
@@ -296,9 +304,11 @@ handle('local:detail', (packageId) => {
 });
 handle('game:launch', async () => {
   const c = ctx();
-  const exe = paths.findExe(c.gameDir);
-  if (!exe) throw new Error(`Could not find RimWorldWin64.exe in ${c.gameDir}. Check the folder in Settings.`);
-  const child = spawn(exe, [], { cwd: c.gameDir, detached: true, stdio: 'ignore' });
+  // A manually chosen executable (Settings) wins; otherwise look for RimWorldWin64.exe in the game folder.
+  const manual = c.settings.exePath;
+  const exe = manual && fs.existsSync(manual) ? manual : paths.findExe(c.gameDir);
+  if (!exe) throw new Error(`Could not find the game executable in ${c.gameDir}. Choose it under Settings > Game executable.`);
+  const child = spawn(exe, [], { cwd: path.dirname(exe), detached: true, stdio: 'ignore' });
   await new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('spawn', resolve);

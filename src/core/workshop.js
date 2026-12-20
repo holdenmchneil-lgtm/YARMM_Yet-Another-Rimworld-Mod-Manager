@@ -15,11 +15,13 @@ const SORTS = {
 // Collections use Steam's own list: Top rated (all time), Most popular (with a time frame), Most recent, Last updated.
 const COLLECTION_SORTS = {
   toprated: 'Top rated (all time)',
-  trend: 'Most popular',
+  trend: 'Most popular (rating + favorites)',
   mostrecent: 'Most recent',
   lastupdated: 'Last updated',
 };
-const DLCS = ['Royalty', 'Ideology', 'Biotech', 'Anomaly', 'Odyssey'];
+// Steam filters by the DLC's app id (appids_required_for_use). Anomaly and Odyssey are confirmed from Steam's own URL.
+const DLC_APPIDS = { Royalty: '1149640', Ideology: '1392840', Biotech: '1826140', Anomaly: '2380740', Odyssey: '3022790' };
+const DLCS = Object.keys(DLC_APPIDS);
 const PERIODS = { 1: 'Today', 7: 'One week', 90: 'Three months', 180: 'Six months', 365: 'One year', '-1': 'All time' };
 const VERSIONS = ['1.7', '1.6', '1.5', '1.4', '1.3', '1.2', '1.1', '1.0'];
 const TYPES = ['Mod', 'Translation', 'Scenario'];
@@ -33,8 +35,8 @@ function buildUrl({ text = '', sort = 'trend', days = 7, version = '', type = ''
   p.set('browsesort', text && sort === 'trend' ? 'textsearch' : sort);
   p.set('section', section === 'collections' ? 'collections' : 'readytouseitems');
   [version, type].filter(Boolean).forEach((tag, i) => p.set(`requiredtags[${i}]`, tag));
-  // "Exclude DLC" hides items tagged as requiring that DLC (Steam's Required DLC tags)
-  (excludeDlc || []).filter((t) => DLCS.includes(t)).forEach((tag, i) => p.set(`excludedtags[${i}]`, tag));
+  // "Exclude DLC": the same parameter Steam's own filter box uses
+  (excludeDlc || []).filter((t) => DLC_APPIDS[t]).forEach((t) => p.append('excluded_appids_required_for_use[]', DLC_APPIDS[t]));
   p.set('p', String(page));
   if (sort === 'trend' && !text) p.set('days', String(days));
   return `https://steamcommunity.com/workshop/browse/?${p.toString()}`;
@@ -44,6 +46,12 @@ const idFromHref = (href) => {
   const m = String(href || '').match(/[?&]id=(\d+)/);
   return m ? m[1] : '';
 };
+
+/** Stars (0-5, halves possible) from the rating image Steam shows on each tile, e.g. ".../5-star_large.png"; null if unknown. */
+function starRating(src) {
+  const m = String(src || '').match(/(\d)(?:-(\d))?-star/);
+  return m ? Number(m[1]) + (m[2] ? 0.5 : 0) : null;
+}
 
 /** Parse a Workshop browse page into { items, total, page }. */
 function parseBrowse(html, page = 1) {
@@ -60,6 +68,7 @@ function parseBrowse(html, page = 1) {
       author: $el.find('.workshopItemAuthorName a').first().text().trim(),
       image: $el.find('img.workshopItemPreviewImage').first().attr('src') || '',
       url: `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`,
+      rating: starRating($el.find('img.fileRating').first().attr('src')),
     });
   });
   if (!items.length) {
@@ -134,7 +143,59 @@ async function fetchSteamPage(opts, stPage) {
   return data;
 }
 
+// ---------- "Most popular" for collections ----------
+// Collections have no subscriber counts, so Steam's own "trend" ordering is not meaningful for them. We rank a pool of
+// candidates ourselves: star rating (from the tile) combined with how many people favorited the collection.
+// All time: the 150 top-rated collections. With a time frame: collections updated inside that window.
+const POOL_PAGES = 5;
+const popCache = new Map();
+const popularityScore = (rating, favorites) => (rating == null ? 3 : rating) * Math.log10(1 + Math.max(0, favorites));
+
+async function popularCollections(opts) {
+  const days = Number(opts.days);
+  const windowed = days > 0;
+  const key = JSON.stringify([days, opts.excludeDlc || []]);
+  let ranked;
+  const hit = popCache.get(key);
+  if (hit && Date.now() - hit.t < 10 * 60 * 1000) {
+    ranked = hit.data;
+  } else {
+    const srcOpts = { section: 'collections', sort: windowed ? 'lastupdated' : 'toprated', excludeDlc: opts.excludeDlc };
+    const cutoff = windowed ? Date.now() / 1000 - days * 86400 : 0;
+    const pool = [];
+    for (let p = 1; p <= POOL_PAGES; p++) {
+      const r = await fetchSteamPage(srcOpts, p); // sequential and capped at 5 pages: gentle on Steam
+      if (!r.items.length) break;
+      const det = new Map();
+      try {
+        for (const d of await rawDetails(r.items.map((i) => i.id))) if (Number(d.result) === 1) det.set(String(d.publishedfileid), d);
+      } catch {
+        /* without details we can still rank by rating alone */
+      }
+      let oldest = Infinity;
+      for (const it of r.items) {
+        const d = det.get(it.id) || {};
+        const updated = Number(d.time_updated) || 0;
+        if (updated) oldest = Math.min(oldest, updated);
+        if (windowed && updated && updated < cutoff) continue;
+        const favorites = Number(d.lifetime_favorited || d.favorited) || 0;
+        pool.push({ ...it, favorites, updated: fmtDate(d.time_updated), score: popularityScore(it.rating, favorites) });
+      }
+      if (r.items.length < STEAM_PAGE) break;
+      if (windowed && oldest < cutoff) break; // lastupdated is newest first, so everything after this is outside the window
+    }
+    pool.sort((a, b) => b.score - a.score || b.favorites - a.favorites);
+    ranked = pool;
+    popCache.set(key, { t: Date.now(), data: ranked });
+    if (popCache.size > 20) popCache.delete(popCache.keys().next().value);
+  }
+  const perPage = PER_PAGE_CHOICES.includes(Number(opts.perPage)) ? Number(opts.perPage) : STEAM_PAGE;
+  const page = Math.max(1, Number(opts.page) || 1);
+  return { items: ranked.slice((page - 1) * perPage, page * perPage), total: ranked.length, page, perPage, ranked: true };
+}
+
 async function search(opts) {
+  if (opts.section === 'collections' && opts.sort === 'trend' && !String(opts.text || '').trim()) return popularCollections(opts);
   const perPage = PER_PAGE_CHOICES.includes(Number(opts.perPage)) ? Number(opts.perPage) : STEAM_PAGE;
   const page = Math.max(1, Number(opts.page) || 1);
   const start = (page - 1) * perPage;
@@ -331,4 +392,4 @@ async function preview(id) {
   return out;
 }
 
-module.exports = { preview, COLLECTION_SORTS, DLCS, sizes, PER_PAGE_CHOICES, STEAM_PAGE, bbcodeToText, details, collectionDetail, SORTS, PERIODS, VERSIONS, TYPES, buildUrl, parseBrowse, parseCollection, parseInput, search, collection };
+module.exports = { preview, COLLECTION_SORTS, DLCS, DLC_APPIDS, starRating, popularityScore, sizes, PER_PAGE_CHOICES, STEAM_PAGE, bbcodeToText, details, collectionDetail, SORTS, PERIODS, VERSIONS, TYPES, buildUrl, parseBrowse, parseCollection, parseInput, search, collection };

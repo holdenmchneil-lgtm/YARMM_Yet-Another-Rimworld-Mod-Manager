@@ -36,6 +36,7 @@ const setPer = (v) => {
   }
 };
 const fillPer = (sel) => sel.replaceChildren(...PER_CHOICES.map((n) => h('option', { value: String(n), selected: n === getPer() }, `${n} per page`)));
+const statLine = (it) => [it.rating != null && it.rating > 0 ? '★ ' + it.rating : '', it.favorites != null ? it.favorites.toLocaleString() + ' favorited' : ''].filter(Boolean).join(' · ');
 const fmtBytes = (b) => (b == null ? 'unknown' : b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB');
 function spaceText(sp) {
   let t = `Needs about ${fmtBytes(sp.required)} for ${sp.count} new mod${sp.count === 1 ? '' : 's'}`;
@@ -592,7 +593,7 @@ const doCollections = guard(async (page) => {
       ? r.items.map((it) =>
           h('div', { class: 'card' },
             h('img', { src: it.image, alt: '', loading: 'lazy', class: 'clickable', onclick: () => openDetail('collection', it.id) }),
-            h('div', { class: 'body' }, h('div', { class: 't clickable', onclick: () => openDetail('collection', it.id) }, it.title), h('div', { class: 'a' }, it.author)),
+            h('div', { class: 'body' }, h('div', { class: 't clickable', onclick: () => openDetail('collection', it.id) }, it.title), h('div', { class: 'a' }, [it.author, statLine(it)].filter(Boolean).join(' · '))),
             h('div', { class: 'btns' },
               h('button', { class: 'primary', onclick: () => openDetail('collection', it.id) }, 'Details'),
               h('button', { onclick: guard(() => call('shell:open', it.url)) }, 'Steam')))
@@ -660,7 +661,7 @@ const doSearch = guard(async (page) => {
             h('img', { src: it.image, alt: '', loading: 'lazy', class: 'clickable', onclick: () => open(it) }),
             h('div', { class: 'body' },
               h('div', { class: 't clickable', onclick: () => open(it) }, it.title),
-              h('div', { class: 'a' }, it.author + (it.stars != null ? ` · ${it.stars} stars · ${it.updated}` : '')),
+              h('div', { class: 'a' }, [it.author, statLine(it)].filter(Boolean).join(' · ') + (it.stars != null ? ` · ${it.stars} stars · ${it.updated}` : '')),
               it.description && h('div', { class: 'd' }, it.description)),
             h('div', { class: 'btns' },
               dlButton(isGh() ? 'github' : 'workshop', it.id, it.title, true),
@@ -823,6 +824,7 @@ const renderSettings = guard(async () => {
   const s = await call('settings:get');
   $('#setGameDir').value = s.gameDir || '';
   $('#setSteamcmd').value = s.steamcmdPath || '';
+  $('#setExe').value = s.exePath || s.detectedExe || '';
   $('#setConfig').value = s.configFile || '';
   $('#setGithub').value = s.githubToken || '';
 });
@@ -843,6 +845,18 @@ $('#btnDetect').addEventListener(
     if (found.length === 1) await useGameDir(found[0]);
   })
 );
+$('#btnPickExe').addEventListener('click', guard(async () => {
+  const f = await call('dialog:exe');
+  if (!f) return;
+  await call('settings:set', { exePath: f });
+  await renderSettings();
+  toast('Launch button will use ' + f);
+}));
+$('#btnAutoExe').addEventListener('click', guard(async () => {
+  await call('settings:set', { exePath: '' });
+  await renderSettings();
+  toast($('#setExe').value ? 'Detected ' + $('#setExe').value : 'No executable found in the game folder. Use Browse.', !$('#setExe').value);
+}));
 $('#btnSaveSteamcmd').addEventListener('click', guard(async () => { await call('settings:set', { steamcmdPath: $('#setSteamcmd').value.trim() }); toast('Saved'); }));
 $('#btnSaveGithub').addEventListener('click', guard(async () => { await call('settings:set', { githubToken: $('#setGithub').value.trim() }); toast('Saved'); }));
 

@@ -185,7 +185,7 @@ test('workshop browse and collection parsing (fixture based)', () => {
     <div class="workshopItemTitle">Cool Mod</div><div class="workshopItemAuthorName">by <a>Alice</a></div></div>`;
   const r = workshop.parseBrowse(html, 1);
   assert.equal(r.total, 5892);
-  assert.deepEqual(r.items[0], { id: '111111111', title: 'Cool Mod', author: 'Alice', image: 'https://img/1.jpg', url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=111111111' });
+  assert.deepEqual(r.items[0], { id: '111111111', title: 'Cool Mod', author: 'Alice', image: 'https://img/1.jpg', url: 'https://steamcommunity.com/sharedfiles/filedetails/?id=111111111', rating: null });
   const c = workshop.parseCollection(`<div class="collectionItem" id="sharedfile_222222222"><div class="workshopItemTitle">X</div></div><div class="collectionItem" id="sharedfile_222222222"></div>`);
   assert.deepEqual(c, [{ id: '222222222', title: 'X' }]);
 });
@@ -549,16 +549,15 @@ test('queue runs the afterBatch cleanup hook once per workshop batch', async () 
 });
 
 // ---------- DLC exclude, collection sorts, hover preview ----------
-test('exclude-DLC filter becomes excludedtags; unknown names are ignored; works for collections too', () => {
-  const u = new URL(workshop.buildUrl({ excludeDlc: ['Royalty', 'Odyssey', 'NotADlc'], version: '1.6' }));
-  assert.equal(u.searchParams.get('excludedtags[0]'), 'Royalty');
-  assert.equal(u.searchParams.get('excludedtags[1]'), 'Odyssey');
-  assert.equal(u.searchParams.get('excludedtags[2]'), null);
-  assert.equal(u.searchParams.get('requiredtags[0]'), '1.6'); // required and excluded tags are independent
+test('exclude-DLC filter uses the same app-id parameter as Steam; unknown names are ignored; works for collections too', () => {
+  const u = new URL(workshop.buildUrl({ excludeDlc: ['Anomaly', 'Odyssey', 'NotADlc'], version: '1.6' }));
+  assert.deepEqual(u.searchParams.getAll('excluded_appids_required_for_use[]'), ['2380740', '3022790']);
+  assert.equal(u.searchParams.get('requiredtags[0]'), '1.6'); // version tag is independent of the DLC filter
+  assert.ok(String(u).includes('excluded_appids_required_for_use%5B%5D=2380740')); // matches the URL Steam itself produces
   const c = new URL(workshop.buildUrl({ section: 'collections', excludeDlc: ['Biotech'] }));
   assert.equal(c.searchParams.get('section'), 'collections');
-  assert.equal(c.searchParams.get('excludedtags[0]'), 'Biotech');
-  assert.equal(new URL(workshop.buildUrl({})).searchParams.get('excludedtags[0]'), null);
+  assert.deepEqual(c.searchParams.getAll('excluded_appids_required_for_use[]'), ['1826140']);
+  assert.deepEqual(new URL(workshop.buildUrl({})).searchParams.getAll('excluded_appids_required_for_use[]'), []);
 });
 
 test('collection sort orders match the Steam list, and top rated / popular map to the right URL params', () => {
@@ -601,6 +600,57 @@ test('hover preview: collection shows item thumbnails, +N overflow count and lin
     const mod = await workshop.preview('5');
     assert.equal(mod.kind, 'workshop');
     assert.equal(mod.subscribers, '5');
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+// ---------- collections: popularity ranking, star ratings, manual exe ----------
+test('star rating is read from the tile image; unknown stays null', () => {
+  assert.equal(workshop.starRating('https://x/public/images/sharedfiles/5-star_large.png'), 5);
+  assert.equal(workshop.starRating('https://x/3-star_large.png'), 3);
+  assert.equal(workshop.starRating('https://x/4-5-star_large.png'), 4.5);
+  assert.equal(workshop.starRating('https://x/not-yet_large.png'), null);
+  assert.equal(workshop.starRating(undefined), null);
+  const html = '<div class="workshopItem"><a class="ugc" data-publishedfileid="7"></a><div class="workshopItemTitle">X</div><img class="fileRating" src="https://x/4-star_large.png"></div>';
+  assert.equal(workshop.parseBrowse(html, 1).items[0].rating, 4);
+});
+
+test('Most popular for collections ranks by rating and favorites, honours the time frame, pages, and caches', async () => {
+  const realFetch = global.fetch;
+  const nowSec = Date.now() / 1000;
+  const urls = [];
+  let apiCalls = 0;
+  global.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('api.steampowered.com')) {
+      apiCalls++;
+      const ids = [...String(opts.body || '').matchAll(/publishedfileids%5B\d+%5D=(\d+)/g)].map((m) => Number(m[1]));
+      return { ok: true, status: 200, json: async () => ({ response: { publishedfiledetails: ids.map((id) => ({ publishedfileid: String(id), result: 1, lifetime_favorited: id * 10, time_updated: Math.floor(nowSec - id * 3600) })) } }) };
+    }
+    urls.push(u);
+    const page = Number(new URL(u).searchParams.get('p'));
+    const tiles = page === 1 ? Array.from({ length: 30 }, (_, i) => i + 1).map((id) => `<div class="workshopItem"><a class="ugc" data-publishedfileid="${id}"></a><div class="workshopItemTitle">C${id}</div><img class="fileRating" src="https://x/${(id % 5) + 1}-star_large.png"></div>`).join('') : '';
+    return { ok: true, status: 200, text: async () => tiles };
+  };
+  try {
+    const day = await workshop.search({ section: 'collections', sort: 'trend', days: 1, perPage: 10, page: 1 });
+    assert.equal(day.ranked, true);
+    assert.ok(day.items.length > 0 && day.items.every((i) => Number(i.id) <= 24)); // updated within 24h
+    const scores = day.items.map((i) => workshop.popularityScore(i.rating, i.favorites));
+    assert.deepEqual(scores, [...scores].sort((a, b) => b - a)); // best first
+    assert.ok(day.items.every((i) => i.favorites === Number(i.id) * 10 && i.rating >= 1));
+    assert.ok(urls.every((u) => new URL(u).searchParams.get('browsesort') === 'lastupdated')); // time frame pool = recently updated
+    const fetched = urls.length;
+    const p2 = await workshop.search({ section: 'collections', sort: 'trend', days: 1, perPage: 10, page: 2 });
+    assert.equal(p2.items.length, day.total - 10 > 10 ? 10 : day.total - 10);
+    assert.equal(urls.length, fetched); // paging the ranked list costs no more requests
+    assert.equal(apiCalls > 0, true);
+    const all = await workshop.search({ section: 'collections', sort: 'trend', days: -1, perPage: 50, page: 1 });
+    assert.equal(all.total, 30); // all time: pool is the top-rated list, no time filter
+    assert.ok(urls.some((u) => new URL(u).searchParams.get('browsesort') === 'toprated'));
+    const withText = await workshop.search({ section: 'collections', sort: 'trend', text: 'ui', perPage: 10, page: 1 });
+    assert.equal(withText.ranked, undefined); // a text search keeps Steam's relevance ordering
   } finally {
     global.fetch = realFetch;
   }
