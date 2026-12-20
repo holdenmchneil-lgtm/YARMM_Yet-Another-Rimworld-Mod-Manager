@@ -11,11 +11,13 @@
   <h1>RimWorld Mod Manager</h1>
   <nav id="tabs">
     <button data-tab="library" class="on">Library</button>
+    <button data-tab="browse">Browse mods</button>
     <button data-tab="lists">Modlists</button>
-    <button data-tab="browse">Browse Workshop</button>
     <button data-tab="settings">Settings</button>
   </nav>
   <span id="status"></span>
+  <div id="dlbar" hidden title="Click to see the queue"><div id="dlText"></div><div class="dl-track"><div id="dlFill"></div></div></div>
+  <button id="btnLaunch" class="primary" title="Start RimWorld from the game folder">&#9654; Launch RimWorld</button>
 </header>
 
 <main>
@@ -33,7 +35,7 @@
     </div>
     <div class="cols">
       <div class="col">
-        <h2>Active <span id="activeCount"></span> <small>drag to reorder</small></h2>
+        <h2>Active <span id="activeCount"></span> <small>drag to reorder, click a name for details</small></h2>
         <ul id="activeList" class="mods"></ul>
       </div>
       <div class="col">
@@ -60,15 +62,7 @@
     <div id="issues"></div>
   </section>
 
-  <!-- Modlists -->
-  <section id="tab-lists" hidden>
-    <div class="toolbar">
-      <button id="btnImportList">Import list or ModsConfig.xml</button>
-    </div>
-    <ul id="listsList" class="plain"></ul>
-  </section>
-
-  <!-- Browse -->
+  <!-- Browse mods -->
   <section id="tab-browse" hidden>
     <div class="toolbar wrap">
       <select id="wsSource"><option value="workshop">Steam Workshop</option><option value="github">GitHub</option></select>
@@ -80,9 +74,8 @@
       <button id="wsGo" class="primary">Search</button>
     </div>
     <div class="toolbar wrap">
-      <textarea id="wsIds" rows="2" placeholder="Download by Workshop id or URL (several allowed), or paste a collection URL and press Import collection"></textarea>
+      <textarea id="wsIds" rows="2" placeholder="Download by Workshop id or URL (several allowed)"></textarea>
       <button id="wsDownloadIds">Download</button>
-      <button id="wsCollection">Import collection</button>
     </div>
     <div id="wsGrid" class="grid"></div>
     <div class="toolbar">
@@ -90,8 +83,38 @@
       <span id="wsPage"></span>
       <button id="wsNext">Next</button>
     </div>
-    <h2>Download log</h2>
-    <pre id="log"></pre>
+  </section>
+
+  <!-- Modlists -->
+  <section id="tab-lists" hidden>
+    <div class="subtabs">
+      <button data-sub="saved" class="on">Saved lists</button>
+      <button data-sub="collections">Workshop collections</button>
+    </div>
+    <div id="sub-saved">
+      <div class="toolbar">
+        <button id="btnImportList">Import list, ModsConfig.xml or Workshop id file</button>
+      </div>
+      <p class="note">Saved lists and Workshop collections are interchangeable: save a collection as a list, load a list to download what is missing and activate it, copy a list's Workshop links to share.</p>
+      <ul id="listsList" class="plain"></ul>
+    </div>
+    <div id="sub-collections" hidden>
+      <div class="toolbar wrap">
+        <input id="clText" type="search" placeholder="Search collections">
+        <select id="clSort"></select>
+        <select id="clPeriod"></select>
+        <button id="clGo" class="primary">Search</button>
+        <span class="spacer"></span>
+        <input id="clUrl" type="text" placeholder="Collection URL or id">
+        <button id="clOpen">Open</button>
+      </div>
+      <div id="clGrid" class="grid"></div>
+      <div class="toolbar">
+        <button id="clPrev">Previous</button>
+        <span id="clPage"></span>
+        <button id="clNext">Next</button>
+      </div>
+    </div>
   </section>
 
   <!-- Settings -->
@@ -105,9 +128,21 @@
     <div class="row"><input id="setGithub" type="password"><button id="btnSaveGithub">Save</button></div>
     <label>ModsConfig.xml used by the game</label>
     <div class="row"><input id="setConfig" type="text" readonly></div>
+    <h2 class="gap">SteamCMD console</h2>
+    <pre id="log"></pre>
     <p class="note">Close RimWorld before pressing Apply. The previous ModsConfig.xml is kept next to it as ModsConfig.xml.bak.</p>
   </section>
 </main>
+
+<div id="queuePanel" hidden>
+  <div id="queueList"></div>
+  <div class="row"><button id="queueClear">Clear finished</button></div>
+</div>
+
+<dialog id="detailDialog" class="wide">
+  <div id="detailBody"></div>
+  <menu><button id="detailClose">Close</button></menu>
+</dialog>
 
 <dialog id="askDialog">
   <form method="dialog">

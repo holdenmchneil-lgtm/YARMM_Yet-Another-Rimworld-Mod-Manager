@@ -36,6 +36,16 @@ function parseLine(line, state) {
   if (m) state.failed.set(m[1], m[2]);
 }
 
+/** Structured events from a SteamCMD output line: start | percent | ok | fail. */
+function parseEvent(line) {
+  let m;
+  if ((m = line.match(/Success\. Downloaded item (\d+)/i))) return { type: 'ok', id: m[1] };
+  if ((m = line.match(/ERROR! Download item (\d+) failed \(([^)]*)\)/i))) return { type: 'fail', id: m[1], reason: m[2] };
+  if ((m = line.match(/Downloading item (\d+)/i))) return { type: 'start', id: m[1] };
+  if ((m = line.match(/progress:\s*([\d.]+)/i))) return { type: 'percent', percent: Math.min(100, Number(m[1])) };
+  return null;
+}
+
 function runOnce(exe, args, log) {
   return new Promise((resolve, reject) => {
     const state = { ok: new Set(), failed: new Map(), code: null };
@@ -105,4 +115,4 @@ function installFromContent(contentDir, modsDir, id) {
   return dest;
 }
 
-module.exports = { APPID, ensureSteamCmd, downloadItems, installFromContent, parseLine };
+module.exports = { parseEvent, APPID, ensureSteamCmd, downloadItems, installFromContent, parseLine };

@@ -1,76 +1,74 @@
-# HANDOFF: RimWorld Mod Manager (milestone 1, MVP)
+# HANDOFF: RimWorld Mod Manager (milestone 3)
 
-Single handoff file. If you are a new model/session picking this up, read this file and replace it (do not add a second one) at the next milestone.
+Single handoff file. If you are a new model/session picking this up, read this file, and replace it (do not add a second one) at the next milestone. Repo: private, `holdenmchneil-lgtm/rimworld-modmgr`, branch `master`. Local path: `E:\Games\Rimworld\modmanager\rimworld-modmgr`.
 
 ## Goal (from the user)
-A quick Windows desktop app that downloads, enables/disables mods and modlists for RimWorld, manages a **GOG** install, searches mods with the normal filters, pulls from **all sources** (Steam Workshop, GitHub, Ludeon forums, Nexus), and **cross-checks** which platforms each mod exists on (e.g. Mod A on all, Mod B only on Ludeon forums + Nexus).
+Windows desktop app (Electron) to download, enable/disable and order RimWorld mods and modlists on a **GOG** install, search with the normal filters, pull from **all sources** (Steam Workshop, GitHub, Ludeon forums, Nexus), and cross-check which platforms each mod exists on (Mod A on all, Mod B only on forums + Nexus). **Modlists and Workshop collections must be interchangeable.** Mods and modlists/collections are browsed separately (Browse mods tab vs Modlists tab). Clicking a mod/collection/list shows its description and details. A launch button starts the game exe from the configured RimWorld folder.
 
-## Decisions already made
-- Electron, vanilla JS renderer, CommonJS, no bundler. Windows is the target.
-- Workshop downloads: **SteamCMD with anonymous login** (`+login anonymous +workshop_download_item 294100 <id>`), then copy into `<game>/Mods/<id>`. SteamCMD is auto-downloaded from Valve on Windows (path overridable in Settings).
-- GOG has no Steam client, so no Steam subscriptions are used; we write `Config/ModsConfig.xml` directly.
-- Core logic is plain Node under `src/core` with no Electron imports so it can be unit tested anywhere.
+## Decisions
+- Electron, vanilla JS renderer, CommonJS, no bundler. Windows only.
+- Workshop downloads: SteamCMD anonymous login (`+login anonymous +workshop_download_item 294100 <id>`), copied into `<game>/Mods/<id>`. SteamCMD auto-downloaded from Valve (path overridable in Settings). GOG has no Steam client, so `Config/ModsConfig.xml` is written directly (`.bak` kept).
+- Core logic is plain Node in `src/core` (no Electron imports) so it unit tests anywhere.
+- **Modlist = collection.** Entries are `{packageId, name, workshopId}`. A collection saved as a list has empty `packageId`s; `planList` matches by workshopId against installed mods and `fillPackageIds` completes the stored list the first time it is loaded. Steam cannot create collections from outside its website, so "export" = copy Workshop links (`lists:workshopLinks`) / JSON export.
+- Detail views share one shape `{kind, id, title, image, author, url, meta[[k,v]], description, tags, items?, links?}` rendered by `renderDetail` in `renderer.js`. Kinds: `workshop`, `collection`, `github`, `local`, `list`.
+- Setup note for the user: Node v26 broke Electron's install script, so the binary was placed by hand (zip from GitHub releases into `node_modules/electron/dist` + `path.txt`). Node 22/24 LTS avoids this.
 
-## Status
+## Milestone 3 (this one): download queue, required mods, progress UI
+User priority order: (1) downloads auto-fetch required mods (Harmony etc.), (2) downloads queue instead of blocking, (3) mod's download button shows "Downloading…", (4) progress bar top right with the mod being downloaded, (5) SteamCMD console moved to Settings. All five are built and unit tested with fake downloaders (`test/core.test.js`); **none of the UI has been run on Windows yet**.
+- `src/core/queue.js` `DownloadQueue` lives in the Electron main process, so the renderer never blocks. States: queued -> downloading -> installing -> done | failed. Workshop items are batched into one SteamCMD run; GitHub installs run one at a time. Events `update` / `idle` go to the renderer (`queue:update`, `queue:idle`). A new session (nothing in flight) clears old finished items.
+- Required mods: after each install `inspect(folder)` (main.js) parses the installed mod's About.xml, and `src/core/deps.js` `findMissingDeps` returns missing requirements (skips official `ludeon.rimworld*`, installed packageIds and installed Workshop ids). Workshop id comes from `steamWorkshopUrl` in the dependency, else the small `KNOWN_WORKSHOP` map (Harmony, HugsLib). Added to the queue with `dep:true`, so requirements of requirements are followed. Requirements with no known Workshop link become `warnings` (shown in the queue panel and a toast).
+- Renderer: `dlButton(kind,id,title)` buttons repaint from queue state (Download / Queued / Downloading… / Retry / Reinstall). Top-right bar `#dlbar` shows the current mod and finished/total; click it for `#queuePanel` (cancel queued, retry failed, clear finished). Bar fraction uses SteamCMD `progress:` lines if present, otherwise per-item counts. Done-only sessions auto-clear after 6 s.
+- SteamCMD console `<pre id="log">` is now in Settings.
+- Unverified on a real machine: SteamCMD output wording (`Downloading item N`, `Success. Downloaded item N`), whether `progress:` lines appear for workshop items, and anonymous login serving RimWorld items.
+
+## Status (user confirmed on Windows: app launches; GitHub and Steam Workshop results load)
 | Area | State |
 |---|---|
-| GOG detection (registry + common folders), manual folder picker | built, **untested on Windows** (registry parser is unit tested on a fixture) |
-| Scan mods (About.xml, PublishedFileId.txt, Data/ official content) | built, tested |
-| Read/write ModsConfig.xml (keeps version/knownExpansions, .bak backup, core/DLC first) | built, tested |
-| Auto-sort (dependencies, loadAfter, loadBefore, Harmony-before-core) + validation (missing deps with Workshop id, version mismatch, duplicates) | built, tested |
-| Modlists (save/load/export/import JSON, import from any XML with `<activeMods>`) + "download missing" on load | built, tested (UI untested) |
-| Import local zip/folder (zip-slip guarded) | built, tested |
-| Steam Workshop search (sort, period, game version, type) + collection import + download by id/URL | built, parsers tested **only against fixtures**; live markup unverified (see below) |
-| SteamCMD download + install | built, **never run** (needs Windows) |
-| GitHub search + install latest release/branch zip | built, search verified live, install untested |
-| Cross-source badges (Steam/GitHub/Forums/Nexus) from About.xml `<url>`, description links, workshopId; "Look on GitHub" button; availability filter in Library | built, tested |
-| **Ludeon forums search/download** | **NOT built** |
-| **Nexus Mods search/download** | **NOT built** |
-| Electron UI (renderer, IPC) | written, syntax checked only, **never launched** (no Electron binary/GUI in the build sandbox) |
+| GOG detection, manual folder pick | built; user has run the app, detection outcome not reported |
+| Scan mods, ModsConfig read/write, auto-sort, validation, import zip/folder | built, unit tested |
+| Modlists save/load/export/import (JSON, ModsConfig XML, text file of Workshop ids), collection interchange, copy Workshop links | built, unit tested (UI not exercised) |
+| Browse mods: Steam Workshop (sort, period, version, type) + GitHub search; download by id/URL | works live per user |
+| Workshop collections browser (Modlists tab, `section=collections`) + open collection by URL | built, **unverified** (parser falls back to generic links) |
+| Detail dialog for Workshop items/collections (Steam Web API `GetPublishedFileDetails`, `GetCollectionDetails`, no key), GitHub (repo + README), installed mods (About.xml + Preview.png), saved lists | built; Steam API calls **unverified live** (build sandbox cannot reach Steam hosts), unit tested only with stubbed fetch |
+| Launch button (spawns `RimWorldWin64.exe` detached, cwd = game folder; offers to apply unsaved changes first) | built, **untested** |
+| SteamCMD download + install | built, never reported run. **Verify anonymous login serves RimWorld items**; if not, add authenticated login in `steamcmd.js` |
+| Cross-source badges (About.xml url/description + workshopId), availability filter, on-demand GitHub lookup | built, unit tested |
+| **Ludeon forums provider** | NOT built |
+| **Nexus provider** | NOT built (needs user API key; free users download via the website) |
 
 ## Layout
 ```
-main.js                 Electron main: settings, IPC handlers (all return {data}|{error})
-preload.js              exposes window.api.call(channel,...args) and api.onLog
-renderer/               index.html, styles.css, renderer.js (tabs: Library, Modlists, Browse, Settings)
-src/core/paths.js       config dir, GOG detection, game version
-src/core/mods.js        About.xml parsing, scan, validate (parseTagValue:false keeps "1.10" a string)
-src/core/modsconfig.js  ModsConfig.xml read/write, OFFICIAL_ORDER, finalOrder
+main.js                 Electron main: settings, IPC (all handlers return {data}|{error}), game launch
+preload.js              window.api.call(channel,...args), api.onLog
+renderer/               index.html, styles.css, renderer.js (tabs: Library, Browse mods, Modlists [Saved | Workshop collections], Settings; detail dialog)
+src/core/paths.js       config dir, GOG detection, game version, findExe
+src/core/mods.js        About.xml parsing, scan, validate
+src/core/modsconfig.js  ModsConfig.xml read/write
 src/core/sort.js        stable topological sort
-src/core/modlists.js    JSON modlist store, planList
-src/core/importer.js    zip/folder import (importZip(zip, modsDir, nameOverride))
-src/core/steamcmd.js    ensureSteamCmd, downloadItems (retries once: first run self-updates), installFromContent
-src/core/workshop.js    URL builder, HTML parsers (cheerio), collection parser, id parser
-src/core/sources.js     detectLinks (cross-source), GitHub search/install, similar()
-test/core.test.js       17 node:test tests (`npm test`)
+src/core/modlists.js    JSON store, planList(list, byId, byWorkshop), fillPackageIds, saveCollection, workshopLinks
+src/core/importer.js    zip/folder import
+src/core/steamcmd.js    SteamCMD download + install + parseEvent
+src/core/queue.js       DownloadQueue (batching, required mods, GitHub items)
+src/core/deps.js        findMissingDeps, KNOWN_WORKSHOP
+src/core/workshop.js    browse URL builder + parsers, Steam API details/collection, bbcodeToText
+src/core/sources.js     cross-source link detection, GitHub search/detail/install
+test/core.test.js       29 node:test tests (`npm test`)
 ```
 
-## Run
-```
-npm install
-npm start          # launches Electron
-npm test
-```
-Packaging (not set up): add `electron-builder` and a `build` config for a Windows portable/NSIS target.
+## Next steps
+1. User to test on Windows and report (add: queue behaviour, required-mod auto-download, progress bar): GOG detection, Modlists > Workshop collections tab, detail dialogs, Launch button, SteamCMD download. Fix selectors/endpoints against real behavior (Steam API shapes are from memory of the documented endpoints).
+2. Ludeon forums + Nexus providers (see above). Add them as options in the Browse source dropdown and as detail kinds; extend `detectLinks`-based badges with verified matches.
+3. Real cross-source matrix (search each provider by packageId/name, cache per mod) instead of link-only detection.
+4. Missing Workshop filters: Required DLC, Show incompatible, date filter. Steam's parameter names are unverified.
+5. Update checking (Workshop `time_updated` is already in `details`), "Update all".
+6. `incompatibleWith` is parsed but not validated.
+7. Packaging (`electron-builder`) and bumping Electron (33.x is old).
 
-## First things to do on a Windows machine (nothing below has been run)
-1. `npm start`; confirm the window opens and GOG detection finds the install (else pick the folder containing `Data` and `Mods`).
-2. Close RimWorld, Apply a small list, launch the game, confirm the list is honoured. A `ModsConfig.xml.bak` is written first.
-3. Download one Workshop mod. **Verify anonymous SteamCMD actually serves RimWorld items.** If it returns "Failure"/no subscription, add an authenticated login option (Steam username + Steam Guard) in `steamcmd.js` `build()`.
-4. Open Browse. **Verify the Workshop parser returns tiles.** I could not read Steam's raw HTML in the build sandbox. `parseBrowse` expects `.workshopItem`, `a.ugc|a.item_link`, `.workshopItemTitle`, `.workshopItemAuthorName a`, `img.workshopItemPreviewImage`, and falls back to scanning `filedetails/?id=` links. The page text confirmed: 30 per page, "N entries matching filters", type tags Mod/Translation/Scenario, version tags up to 1.7. Fix selectors against the real DOM if empty.
-
-## Known gaps / next milestones
-1. **Ludeon forums provider** (SMF forum, mod releases boards; search likely needs login, so consider scraping board listings or Google-style site search). Add `src/core/` provider + a `wsSource` option. Downloads are usually attachments or external links, so likely "open topic" first, install later.
-2. **Nexus provider.** Needs a user API key (add Settings field). Nexus downloads for non-Premium users must go through the website, so likely search/link only.
-3. Real cross-source matching: today it is link-based (About.xml `url`/description) plus an on-demand GitHub name search (`similar()` is loose and can return noisy hits, top result is usually right). Better: search every provider by packageId/name and store a matrix per mod; cache results in userData.
-4. Missing Workshop filters: "Required DLC", "Show incompatible items", "Filter by Date" beyond the trending period. Steam's query parameter names for these are unverified, so inspect the real filter form.
-5. Mod update checking (Workshop `time_updated` via `ISteamRemoteStorage/GetPublishedFileDetails` needs no key) and an "Update all" button.
-6. Per-mod incompatibility warnings (`incompatibleWith` is already parsed but not validated), save-game mod list matching.
-7. Handoff rule: user wants a handoff doc at every build stage, as one file replacing the previous one.
-
-## Gotchas learned
-- About.xml workshop URLs look like `steam://url/CommunityFilePage/<id>`, not `?id=`. Both are handled.
-- `fast-xml-parser` must use `parseTagValue:false` or `1.10` becomes `1.1`.
-- Electron has no `window.prompt()`; the UI uses a `<dialog>` (`askText`). In that form, put the OK button first in DOM order so Enter submits OK.
-- `node --test test/` fails on Node 22; the script uses `test/*.test.js`.
-- Harmony has `loadBefore ludeon.rimworld`, so the sorter must not force official content first; it prefers predecessors of official content, then official, then original order.
+## Gotchas
+- About.xml workshop URLs are `steam://url/CommunityFilePage/<id>`; both that and `?id=` are handled.
+- `fast-xml-parser` needs `parseTagValue:false` or `1.10` becomes `1.1`.
+- Electron has no `window.prompt()`: use `askText` (a `<dialog>`; OK button first in DOM so Enter submits OK). Dialogs can stack.
+- Description text is rendered with `textContent` in `<pre>` (never innerHTML); keep it that way (CSP is also strict: `img-src https: data:`).
+- Harmony has `loadBefore ludeon.rimworld`; the sorter prefers predecessors of official content, then official, then original order.
+- `node --test test/` fails on Node 22+; the script uses `test/*.test.js`.
+- User preference: handoff doc at every milestone, one file replacing the previous. Use plain explanations for git merge steps (they are new to merges).

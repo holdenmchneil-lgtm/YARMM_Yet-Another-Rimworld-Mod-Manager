@@ -1,13 +1,16 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const fs = require('fs');
+const { spawn } = require('child_process');
 const path = require('path');
 
 const paths = require('./src/core/paths');
-const { scanMods, indexById, validate } = require('./src/core/mods');
+const { scanMods, indexById, validate, parseAbout } = require('./src/core/mods');
+const { findMissingDeps } = require('./src/core/deps');
+const { DownloadQueue } = require('./src/core/queue');
 const { readConfig, writeConfig } = require('./src/core/modsconfig');
 const { sortMods } = require('./src/core/sort');
-const { createStore, planList } = require('./src/core/modlists');
+const { createStore, planList, fillPackageIds } = require('./src/core/modlists');
 const { importFolder, importZip } = require('./src/core/importer');
 const steam = require('./src/core/steamcmd');
 const workshop = require('./src/core/workshop');
@@ -113,10 +116,20 @@ handle('mods:importLocal', async (kind) => {
 
 // ---------- modlists ----------
 handle('lists:list', () => store().list());
-handle('lists:get', (name) => store().get(name));
 handle('lists:save', (name, mods) => store().save(name, mods));
 handle('lists:remove', (name) => store().remove(name));
-handle('lists:plan', (name) => planList(store().get(name), cache.byId));
+handle('lists:plan', (name) => {
+  const s = store();
+  const list = s.get(name);
+  const byWs = new Map();
+  for (const m of cache.mods) if (m.workshopId && m.valid && !byWs.has(m.workshopId)) byWs.set(m.workshopId, m);
+  const plan = planList(list, cache.byId, byWs);
+  if (plan.resolved.length) s.save(name, fillPackageIds(list, plan.resolved)); // complete collection-born lists
+  return plan;
+});
+handle('lists:get', (name) => store().get(name));
+handle('lists:fromCollection', (name, items) => store().saveCollection(name, items));
+handle('lists:workshopLinks', (name) => store().workshopLinks(name));
 handle('lists:export', async (name) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: `${name}.json`, filters: [{ name: 'Modlist', extensions: ['json'] }] });
   if (r.canceled) return null;
@@ -124,7 +137,7 @@ handle('lists:export', async (name) => {
   return r.filePath;
 });
 handle('lists:import', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Modlist or ModsConfig', extensions: ['json', 'xml', 'rml'] }] });
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Modlist, ModsConfig or Workshop ids', extensions: ['json', 'xml', 'rml', 'txt'] }] });
   if (r.canceled) return null;
   return store().importFrom(r.filePaths[0]);
 });
@@ -133,41 +146,112 @@ handle('lists:import', async () => {
 handle('workshop:meta', () => ({ sorts: workshop.SORTS, periods: workshop.PERIODS, versions: workshop.VERSIONS, types: workshop.TYPES }));
 handle('workshop:search', (opts) => workshop.search(opts));
 handle('workshop:collection', (input) => workshop.collection(input));
+handle('workshop:details', (id) => workshop.details(id));
+handle('workshop:collectionDetail', (input) => workshop.collectionDetail(input));
 handle('workshop:parseIds', (input) => workshop.parseInput(input));
 
-let downloading = false;
-handle('dl:start', async (ids) => {
-  if (downloading) throw new Error('A download is already running.');
-  const c = ctx();
-  if (!ids.length) throw new Error('No Workshop ids given.');
-  downloading = true;
-  try {
+// ---------- download queue ----------
+const contentDir = () => path.join(app.getPath('userData'), 'steamcmd-content');
+
+/** What is already installed, so missing requirements can be worked out after each install. */
+function installedSets() {
+  const mods = scanMods(ctx().gameDir);
+  return { pkg: new Set(mods.map((m) => m.packageId).filter(Boolean)), ws: new Set(mods.map((m) => m.workshopId).filter(Boolean)) };
+}
+
+const queue = new DownloadQueue({
+  downloadWorkshop: async (ids, onEvent) => {
+    const c = ctx();
     const exe = await steam.ensureSteamCmd(path.join(app.getPath('userData'), 'steamcmd'), log, c.settings.steamcmdPath);
-    const contentDir = path.join(app.getPath('userData'), 'steamcmd-content');
     log(`Downloading ${ids.length} item(s) with anonymous login...`);
-    const res = await steam.downloadItems({ exe, contentDir, ids, log });
-    const installed = [];
-    for (const id of res.ok) {
-      try {
-        steam.installFromContent(contentDir, c.modsDir, id);
-        installed.push(id);
-        log(`Installed ${id} into Mods/`);
-      } catch (err) {
-        res.failed.push({ id, reason: err.message });
-      }
-    }
-    for (const f of res.failed) log(`FAILED ${f.id}: ${f.reason}`);
-    return { installed, failed: res.failed };
-  } finally {
-    downloading = false;
-  }
+    return steam.downloadItems({
+      exe,
+      contentDir: contentDir(),
+      ids,
+      log: (line) => {
+        log(line);
+        const ev = steam.parseEvent(line);
+        if (ev) onEvent(ev);
+      },
+    });
+  },
+  installWorkshop: async (id) => steam.installFromContent(contentDir(), ctx().modsDir, id),
+  installGithub: async (fullName) => sources.installGithub(fullName, ctx().modsDir, loadSettings().githubToken || ''),
+  inspect: (folder) => {
+    const c = ctx();
+    const about = parseAbout(fs.readFileSync(path.join(folder, 'About', 'About.xml'), 'utf8'));
+    if (!about) return null;
+    const inst = installedSets();
+    const r = findMissingDeps(about, c.gameVer, inst.pkg, inst.ws);
+    for (const q of r.queue) log(`${about.name} requires ${q.title}: adding it to the queue`);
+    for (const u of r.unresolved) log(`${about.name} requires ${u.displayName} but gives no Workshop link, so it cannot be fetched automatically`);
+    return { title: about.name, ...r };
+  },
 });
+queue.on('update', (snap) => win && !win.isDestroyed() && win.webContents.send('queue:update', snap));
+queue.on('idle', (snap) => win && !win.isDestroyed() && win.webContents.send('queue:idle', snap));
+
+handle('dl:enqueue', (entries) => {
+  ctx(); // fail early with a clear message if the game folder is not set
+  return queue.add(entries.map((e) => ({ kind: e.kind === 'github' ? 'github' : 'workshop', id: String(e.id), title: e.title, dep: false })));
+});
+handle('dl:snapshot', () => queue.snapshot());
+handle('dl:cancel', (key) => queue.cancel(key));
+handle('dl:clearFinished', (opts) => queue.clearFinished(opts || {}));
 
 // ---------- github + cross-source ----------
 const ghToken = () => loadSettings().githubToken || '';
 handle('github:meta', () => ({ sorts: sources.GH_SORTS }));
 handle('github:search', (opts) => sources.searchGithub({ ...opts, token: ghToken() }));
 handle('github:install', (fullName) => sources.installGithub(fullName, ctx().modsDir, ghToken()));
+handle('github:detail', (fullName) => sources.githubDetail(fullName, ghToken()));
+handle('local:detail', (packageId) => {
+  const m = cache.byId.get(packageId);
+  if (!m) throw new Error('Mod not found');
+  let image = '';
+  for (const f of ['Preview.png', 'preview.png', 'Preview.jpg', 'preview.jpg']) {
+    const p = path.join(m.folder, 'About', f);
+    try {
+      if (fs.statSync(p).size < 3e6) {
+        image = `data:image/${/png$/i.test(f) ? 'png' : 'jpeg'};base64,${fs.readFileSync(p).toString('base64')}`;
+        break;
+      }
+    } catch {
+      /* no preview image */
+    }
+  }
+  return {
+    kind: 'local',
+    id: m.packageId,
+    title: m.name,
+    image,
+    author: m.author,
+    links: m.links || {},
+    meta: [
+      ['Package id', m.packageId],
+      ['Source', m.source],
+      ['Supports', m.supportedVersions.join(', ')],
+      ['Needs', m.dependencies.map((d) => d.displayName || d.packageId).join(', ')],
+      ['Load after', m.loadAfter.join(', ')],
+      ['Workshop id', m.workshopId],
+      ['Folder', m.folder],
+    ].filter(([, v]) => v),
+    description: String(m.description || '').replace(/<[^>]+>/g, ''),
+    tags: [],
+  };
+});
+handle('game:launch', async () => {
+  const c = ctx();
+  const exe = paths.findExe(c.gameDir);
+  if (!exe) throw new Error(`Could not find RimWorldWin64.exe in ${c.gameDir}. Check the folder in Settings.`);
+  const child = spawn(exe, [], { cwd: c.gameDir, detached: true, stdio: 'ignore' });
+  await new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('spawn', resolve);
+  });
+  child.unref();
+  return exe;
+});
 handle('xcheck:github', (packageId) => {
   const m = cache.byId.get(packageId);
   if (!m) throw new Error('Mod not found');

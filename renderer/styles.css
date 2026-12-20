@@ -59,3 +59,39 @@ dialog input { width:100%; margin:6px 0 12px; }
 dialog menu { display:flex; flex-direction:row-reverse; justify-content:flex-start; gap:8px; margin:0; padding:0; }
 #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--panel); border:1px solid var(--line); padding:8px 14px; border-radius:6px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:70vw; }
 #toast.show { opacity:1; } #toast.err { border-color:var(--err); }
+
+header #btnLaunch { margin-left:12px; }
+.subtabs { display:flex; gap:4px; margin-bottom:12px; }
+.subtabs button { background:none; border:1px solid var(--line); color:var(--dim); }
+.subtabs button.on { color:var(--text); border-color:var(--accent); }
+.clickable { cursor:pointer; }
+.clickable:hover { color:var(--accent); }
+dialog.wide { width:min(820px, 92vw); max-height:88vh; overflow:auto; }
+.d-head { display:flex; gap:16px; margin-bottom:12px; }
+.d-head img { width:160px; height:160px; object-fit:cover; border-radius:6px; background:#0d0f12; flex:none; }
+.d-head h3 { margin:0 0 4px; font-size:18px; }
+dl.meta { display:grid; grid-template-columns:max-content 1fr; gap:2px 14px; margin:8px 0; font-size:13px; }
+dl.meta dt { color:var(--dim); } dl.meta dd { margin:0; word-break:break-all; }
+.d-actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+pre.desc { white-space:pre-wrap; background:#0d0f12; border:1px solid var(--line); border-radius:6px; padding:10px; max-height:320px; overflow:auto; font:13px/1.45 system-ui, sans-serif; }
+.d-items { max-height:240px; overflow:auto; margin:8px 0; }
+.tagrow { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0; }
+.ok { color:var(--ok); }
+
+#dlbar { margin-left:auto; width:290px; cursor:pointer; }
+#dlText { font-size:12px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:3px; }
+.dl-track { height:6px; background:var(--line); border-radius:3px; overflow:hidden; }
+#dlFill { height:100%; width:0; background:var(--accent); transition:width .25s; }
+#dlbar.idle #dlFill { background:var(--ok); }
+#dlbar.err #dlFill { background:var(--err); }
+header #status { margin-left:0; }
+#queuePanel { position:fixed; top:54px; right:16px; width:430px; max-height:60vh; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; z-index:20; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+#queuePanel[hidden] { display:none; }
+.q-row { display:flex; gap:8px; align-items:center; padding:4px 0; border-bottom:1px solid var(--line); font-size:13px; }
+.q-row .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.q-state { font-size:11px; padding:1px 6px; border-radius:8px; background:var(--line); color:var(--dim); }
+.q-state.downloading, .q-state.installing { color:var(--accent); }
+.q-state.done { color:var(--ok); } .q-state.failed { color:var(--err); }
+.q-warn { color:var(--warn); font-size:12px; padding:4px 0; }
+.q-row button { padding:1px 8px; }
+h2.gap { margin-top:22px; }

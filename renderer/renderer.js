@@ -17,12 +17,10 @@ function h(tag, props = {}, ...kids) {
 }
 
 const S = { mods: [], byId: new Map(), active: [], issues: [], gameVersion: '', dirty: false, loaded: false, found: {} };
-const LINK_LABEL = { workshop: 'Steam', github: 'GitHub', forums: 'Forums', nexus: 'Nexus' };
-const allLinks = (m) => ({ ...(m.links || {}), ...(S.found[m.packageId] || {}) });
-const openLink = (u) => call('shell:open', u.replace(/^http:/, 'https:')).catch((e) => toast(e.message, true));
-const linkBadges = (m) => Object.entries(allLinks(m)).map(([k, u]) => h('span', { class: 'badge link', title: u, onclick: () => openLink(u) }, LINK_LABEL[k]));
-const WS = { page: 1, total: null, meta: null };
+const WS = { page: 1, total: null, meta: null, gh: null };
+const CL = { page: 1, total: null };
 const PAGE_SIZE = 30;
+const LINK_LABEL = { workshop: 'Steam', github: 'GitHub', forums: 'Forums', nexus: 'Nexus' };
 
 // ---------- helpers ----------
 let toastTimer;
@@ -58,6 +56,10 @@ function setStatus() {
     ? `RimWorld ${S.gameVersion || '?'} · ${S.active.length} active · ${S.mods.length} installed${S.dirty ? ' · UNSAVED CHANGES' : ''}`
     : '';
 }
+const allLinks = (m) => ({ ...(m.links || {}), ...(S.found[m.packageId] || {}) });
+const openLink = (u) => call('shell:open', String(u).replace(/^http:/, 'https:')).catch((e) => toast(e.message, true));
+const installedWorkshopIds = () => new Set(S.mods.map((m) => m.workshopId).filter(Boolean));
+const linkBadges = (m) => Object.entries(allLinks(m)).map(([k, u]) => h('span', { class: 'badge link', title: u, onclick: () => openLink(u) }, LINK_LABEL[k]));
 
 // ---------- tabs ----------
 function showTab(name) {
@@ -68,6 +70,89 @@ function showTab(name) {
   if (name === 'settings') renderSettings();
 }
 $('#tabs').addEventListener('click', (e) => e.target.dataset.tab && showTab(e.target.dataset.tab));
+
+function showSub(name) {
+  document.querySelectorAll('.subtabs button').forEach((b) => b.classList.toggle('on', b.dataset.sub === name));
+  $('#sub-saved').hidden = name !== 'saved';
+  $('#sub-collections').hidden = name !== 'collections';
+  if (name === 'collections') initCollections();
+}
+document.querySelector('.subtabs').addEventListener('click', (e) => e.target.dataset.sub && showSub(e.target.dataset.sub));
+
+// ---------- detail dialog (mods, collections, GitHub repos, saved lists) ----------
+const detailDlg = $('#detailDialog');
+$('#detailClose').addEventListener('click', () => detailDlg.close());
+detailDlg.addEventListener('click', (e) => e.target === detailDlg && detailDlg.close());
+
+const DETAIL_CALL = { workshop: 'workshop:details', collection: 'workshop:collectionDetail', github: 'github:detail', local: 'local:detail' };
+
+async function openDetail(kind, id) {
+  $('#detailBody').replaceChildren(h('p', {}, 'Loading...'));
+  if (!detailDlg.open) detailDlg.showModal();
+  try {
+    renderDetail(await call(DETAIL_CALL[kind], id));
+  } catch (e) {
+    $('#detailBody').replaceChildren(h('p', { class: 'flag-error' }, e.message));
+  }
+}
+
+function renderDetail(d) {
+  const close = () => detailDlg.close();
+  const actions = [];
+  if (d.kind === 'workshop') actions.push(dlButton('workshop', d.id, d.title, true));
+  if (d.kind === 'collection') {
+    const ids = d.items.map((i) => i.id);
+    actions.push(
+      h('button', { class: 'primary', onclick: guard(async () => {
+        const name = await askText('Save as modlist named', d.title);
+        if (!name) return;
+        await call('lists:fromCollection', name, d.items);
+        close();
+        await applyList(name);
+      }) }, 'Save as modlist and activate'),
+      h('button', { onclick: guard(async () => {
+        const name = await askText('Save as modlist named', d.title);
+        if (!name) return;
+        await call('lists:fromCollection', name, d.items);
+        toast(`Saved modlist "${name}" (${d.items.length} mods)`);
+      }) }, 'Save as modlist'),
+      h('button', { onclick: () => { startDownload(d.items.map((i) => ({ id: i.id, title: i.title }))); toast(`Queued ${ids.length} mods`); } }, `Download all (${ids.length})`)
+    );
+  }
+  if (d.kind === 'github') actions.push(dlButton('github', d.id, d.title, true));
+  if (d.kind === 'list') {
+    actions.push(
+      h('button', { class: 'primary', onclick: () => { close(); applyList(d.id); } }, 'Load (download missing and activate)'),
+      h('button', { onclick: () => copyLinks(d.id) }, 'Copy Workshop links')
+    );
+  }
+  if (d.kind === 'local') for (const [k, u] of Object.entries(d.links || {})) actions.push(h('button', { onclick: () => openLink(u) }, `Open on ${LINK_LABEL[k]}`));
+  if (d.url) actions.push(h('button', { onclick: () => openLink(d.url) }, d.kind === 'github' ? 'Open on GitHub' : 'Open on Steam'));
+
+  $('#detailBody').replaceChildren(
+    h('div', { class: 'd-head' },
+      d.image && h('img', { src: d.image, alt: '' }),
+      h('div', {}, h('h3', {}, d.title), d.author && h('div', { class: 'by' }, 'by ' + d.author),
+        d.tags && d.tags.length ? h('div', { class: 'tagrow' }, d.tags.map((t) => h('span', { class: 'badge' }, t))) : null)),
+    d.meta && d.meta.length ? h('dl', { class: 'meta' }, d.meta.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
+    h('div', { class: 'd-actions' }, actions),
+    d.items && d.items.length
+      ? h('div', {}, h('h2', {}, `Contents (${d.items.length})`),
+          h('ul', { class: 'plain d-items' }, d.items.map((it) =>
+            h('li', {},
+              it.status ? h('span', { class: it.status === 'installed' ? 'ok' : 'flag-error' }, it.status === 'installed' ? '✔' : '✖') : null,
+              h('span', { class: 'name' + (it.id ? ' clickable' : ''), onclick: it.id ? () => openDetail('workshop', it.id) : null }, it.title)))))
+      : null,
+    d.description ? h('pre', { class: 'desc' }, d.description) : null
+  );
+}
+
+const copyLinks = guard(async (name) => {
+  const r = await call('lists:workshopLinks', name);
+  if (!r.count) return toast('None of the mods in this list have a Workshop id', true);
+  await navigator.clipboard.writeText(r.text);
+  toast(`Copied ${r.count} Workshop link(s)` + (r.skipped ? `. ${r.skipped} mod(s) are not from the Workshop and were left out` : ''));
+});
 
 // ---------- library ----------
 const OFFICIAL = (id) => id === 'ludeon.rimworld' || id.startsWith('ludeon.rimworld.');
@@ -122,7 +207,8 @@ function row(id, m, mode, flagMap) {
     'li',
     { draggable: true, 'data-id': id },
     mode === 'active' && h('span', { class: 'by' }, S.active.indexOf(id) + 1),
-    h('span', { class: 'name', title: m ? m.packageId : id }, m ? m.name : id, ' ', m && m.author ? h('span', { class: 'by' }, 'by ' + m.author) : null),
+    h('span', { class: 'name' + (m ? ' clickable' : ''), title: m ? m.packageId : id, onclick: m ? () => openDetail('local', id) : null },
+      m ? m.name : id, ' ', m && m.author ? h('span', { class: 'by' }, 'by ' + m.author) : null),
     issue && h('span', { class: 'flag-' + issue.level, title: flagTitle }, issue.level === 'error' ? '✖' : '⚠'),
     m && h('span', { class: 'badge ' + m.source }, m.source),
     m && linkBadges(m),
@@ -138,7 +224,6 @@ function row(id, m, mode, flagMap) {
     dragId = id;
     e.dataTransfer.effectAllowed = 'move';
   });
-  li.addEventListener('dblclick', () => (mode === 'active' ? disable(id) : enable(id)));
   if (mode === 'active') {
     li.addEventListener('dragover', (e) => {
       e.preventDefault();
@@ -161,8 +246,7 @@ function renderLibrary() {
     const cur = flagMap.get(i.id);
     if (!cur || i.level === 'error') flagMap.set(i.id, i);
   }
-  const activeUl = $('#activeList');
-  activeUl.replaceChildren(...S.active.map((id) => row(id, S.byId.get(id), 'active', flagMap)));
+  $('#activeList').replaceChildren(...S.active.map((id) => row(id, S.byId.get(id), 'active', flagMap)));
   $('#activeCount').textContent = `(${S.active.length})`;
 
   const q = $('#libFilter').value.trim().toLowerCase();
@@ -185,13 +269,10 @@ function renderLibrary() {
 
   $('#issues').replaceChildren(
     ...S.issues.map((i) =>
-      h(
-        'div',
-        { class: 'issue' },
+      h('div', { class: 'issue' },
         h('span', { class: 'flag-' + i.level }, i.level === 'error' ? '✖' : '⚠'),
         h('span', {}, i.msg),
-        i.fix && i.fix.workshopId && h('button', { onclick: () => startDownload([i.fix.workshopId]) }, 'Download dependency')
-      )
+        i.fix && i.fix.workshopId && dlButton('workshop', i.fix.workshopId, i.fix.packageId, false, 'Download dependency'))
     )
   );
   setStatus();
@@ -204,6 +285,14 @@ const removeMod = guard(async (m) => {
   await loadLibrary(true);
 });
 
+const crossCheck = guard(async (m) => {
+  const r = await call('xcheck:github', m.packageId);
+  if (!r.length) return toast(`No GitHub match found for ${m.name}`);
+  S.found[m.packageId] = { ...(S.found[m.packageId] || {}), github: r[0].url };
+  renderLibrary();
+  toast(`Possible GitHub match: ${r[0].id} (${r[0].stars} stars)`);
+});
+
 $('#activeList').addEventListener('dragover', (e) => e.preventDefault());
 $('#activeList').addEventListener('drop', (e) => {
   if (e.target === $('#activeList') && dragId) move(dragId, null);
@@ -212,24 +301,16 @@ $('#activeList').addEventListener('drop', (e) => {
 $('#libFilter').addEventListener('input', renderLibrary);
 $('#libSource').addEventListener('change', renderLibrary);
 $('#libAvail').addEventListener('change', renderLibrary);
-const crossCheck = guard(async (m) => {
-  const r = await call('xcheck:github', m.packageId);
-  if (!r.length) return toast(`No GitHub match found for ${m.name}`);
-  S.found[m.packageId] = { ...(S.found[m.packageId] || {}), github: r[0].url };
-  renderLibrary();
-  toast(`Possible GitHub match: ${r[0].id} (${r[0].stars} stars)`);
-});
 $('#btnReload').addEventListener('click', () => loadLibrary(false));
-$('#btnApply').addEventListener(
-  'click',
-  guard(async () => {
-    const ids = await call('mods:apply', S.active);
-    S.active = ids;
-    S.dirty = false;
-    await recheck();
-    toast(`Saved ${ids.length} active mods to ModsConfig.xml`);
-  })
-);
+
+const applyNow = async () => {
+  const ids = await call('mods:apply', S.active);
+  S.active = ids;
+  S.dirty = false;
+  await recheck();
+  return ids;
+};
+$('#btnApply').addEventListener('click', guard(async () => toast(`Saved ${(await applyNow()).length} active mods to ModsConfig.xml`)));
 $('#btnSort').addEventListener(
   'click',
   guard(async () => {
@@ -270,25 +351,50 @@ for (const [btn, kind] of [['#btnImportZip', 'zip'], ['#btnImportFolder', 'folde
   );
 }
 
-// ---------- modlists ----------
+// ---------- launch ----------
+$('#btnLaunch').addEventListener(
+  'click',
+  guard(async () => {
+    if (S.dirty) {
+      if (!confirm('You have mod changes that are not applied yet.\n\nOK = apply them, then launch\nCancel = do not launch')) return;
+      await applyNow();
+    }
+    await call('game:launch');
+    toast('Launching RimWorld...');
+  })
+);
+
+// ---------- modlists (saved lists, interchangeable with Workshop collections) ----------
 const renderLists = guard(async () => {
   const lists = await call('lists:list');
   $('#listsList').replaceChildren(
     ...(lists.length
       ? lists.map((l) =>
-          h(
-            'li',
-            {},
-            h('span', { class: 'name' }, l.name, ' ', h('span', { class: 'by' }, `${l.count} mods`)),
+          h('li', {},
+            h('span', { class: 'name clickable', onclick: () => openList(l.name) }, l.name, ' ', h('span', { class: 'by' }, `${l.count} mods`)),
             h('button', { class: 'primary', onclick: () => applyList(l.name) }, 'Load'),
-            h('button', { onclick: guard(async () => { const p = await export_(l.name); if (p) toast('Exported to ' + p); }) }, 'Export'),
-            h('button', { onclick: guard(async () => { if (confirm(`Delete modlist "${l.name}"?`)) { await call('lists:remove', l.name); renderLists(); } }) }, 'Delete')
-          )
+            h('button', { onclick: () => copyLinks(l.name) }, 'Copy Workshop links'),
+            h('button', { onclick: guard(async () => { const p = await call('lists:export', l.name); if (p) toast('Exported to ' + p); }) }, 'Export'),
+            h('button', { onclick: guard(async () => { if (confirm(`Delete modlist "${l.name}"?`)) { await call('lists:remove', l.name); renderLists(); } }) }, 'Delete'))
         )
-      : [h('li', {}, 'No saved modlists yet. Save one from the Library tab.')])
+      : [h('li', {}, 'No saved modlists yet. Save one from the Library tab, or save a Workshop collection as a list.')])
   );
 });
-const export_ = (name) => call('lists:export', name);
+
+const openList = guard(async (name) => {
+  if (!S.loaded) await loadLibrary();
+  const l = await call('lists:get', name);
+  const ws = installedWorkshopIds();
+  const items = l.mods.map((m) => ({
+    id: m.workshopId || '',
+    title: m.name || m.packageId,
+    status: (m.packageId && S.byId.has(m.packageId)) || (m.workshopId && ws.has(m.workshopId)) ? 'installed' : 'missing',
+  }));
+  const have = items.filter((i) => i.status === 'installed').length;
+  $('#detailBody').replaceChildren();
+  detailDlg.showModal();
+  renderDetail({ kind: 'list', id: name, title: name, image: '', author: '', meta: [['Mods', String(items.length)], ['Installed', String(have)], ['Missing', String(items.length - have)], ['Saved', (l.saved || '').slice(0, 10)]], items, description: '', tags: [] });
+});
 
 const applyList = guard(async (name) => {
   if (!S.loaded) await loadLibrary();
@@ -297,7 +403,7 @@ const applyList = guard(async (name) => {
     const dl = plan.missing.filter((m) => m.workshopId).map((m) => m.workshopId);
     const msg = `${plan.missing.length} mod(s) in "${name}" are not installed (${dl.length} have Workshop ids).` + (dl.length ? `\n\nDownload those ${dl.length} now?` : '');
     if (dl.length && confirm(msg)) {
-      await startDownload(dl);
+      await startDownload(plan.missing.filter((m) => m.workshopId).map((m) => ({ id: m.workshopId, title: m.name })));
       plan = await call('lists:plan', name);
     } else if (!dl.length) {
       toast(`${plan.missing.length} mods from the list are not installed and have no Workshop id`, true);
@@ -308,6 +414,7 @@ const applyList = guard(async (name) => {
   changed();
   if (plan.missing.length) toast(`${plan.missing.length} mod(s) from the list are still missing`, true);
 });
+
 $('#btnImportList').addEventListener(
   'click',
   guard(async () => {
@@ -319,19 +426,74 @@ $('#btnImportList').addEventListener(
   })
 );
 
-// ---------- browse ----------
-const initBrowse = guard(async () => {
+// ---------- Workshop collections browser ----------
+let clReady = false;
+const ensureMeta = async () => {
   if (WS.meta) return;
   WS.meta = await call('workshop:meta');
   WS.gh = await call('github:meta');
+};
+const initCollections = guard(async () => {
+  await ensureMeta();
+  if (clReady) return;
+  clReady = true;
+  $('#clSort').replaceChildren(...Object.entries(WS.meta.sorts).map(([k, v]) => h('option', { value: k }, v)));
+  $('#clPeriod').replaceChildren(...Object.entries(WS.meta.periods).map(([k, v]) => h('option', { value: k, selected: k === '7' }, v)));
+  syncClPeriod();
+  await doCollections(1);
+});
+function syncClPeriod() {
+  $('#clPeriod').disabled = $('#clSort').value !== 'trend' || !!$('#clText').value.trim();
+}
+const doCollections = guard(async (page) => {
+  CL.page = page;
+  $('#clGrid').replaceChildren(h('p', {}, 'Loading...'));
+  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, page });
+  CL.total = r.total;
+  $('#clGrid').replaceChildren(
+    ...(r.items.length
+      ? r.items.map((it) =>
+          h('div', { class: 'card' },
+            h('img', { src: it.image, alt: '', loading: 'lazy', class: 'clickable', onclick: () => openDetail('collection', it.id) }),
+            h('div', { class: 'body' }, h('div', { class: 't clickable', onclick: () => openDetail('collection', it.id) }, it.title), h('div', { class: 'a' }, it.author)),
+            h('div', { class: 'btns' },
+              h('button', { class: 'primary', onclick: () => openDetail('collection', it.id) }, 'Details'),
+              h('button', { onclick: guard(() => call('shell:open', it.url)) }, 'Steam')))
+        )
+      : [h('p', {}, 'No results.')])
+  );
+  const pages = CL.total ? Math.ceil(CL.total / PAGE_SIZE) : null;
+  $('#clPage').textContent = `Page ${page}` + (pages ? ` of ${pages}` : '') + (CL.total ? ` (${CL.total.toLocaleString()} results)` : '');
+  $('#clPrev').disabled = page <= 1;
+  $('#clNext').disabled = r.items.length === 0 || (pages ? page >= pages : false);
+});
+$('#clGo').addEventListener('click', () => doCollections(1));
+$('#clText').addEventListener('keydown', (e) => e.key === 'Enter' && doCollections(1));
+$('#clText').addEventListener('input', syncClPeriod);
+$('#clSort').addEventListener('change', () => { syncClPeriod(); doCollections(1); });
+$('#clPeriod').addEventListener('change', () => doCollections(1));
+$('#clPrev').addEventListener('click', () => doCollections(CL.page - 1));
+$('#clNext').addEventListener('click', () => doCollections(CL.page + 1));
+$('#clOpen').addEventListener('click', () => {
+  const v = $('#clUrl').value.trim();
+  if (v) openDetail('collection', v);
+});
+
+// ---------- browse mods ----------
+const isGh = () => $('#wsSource').value === 'github';
+let browseReady = false;
+const initBrowse = guard(async () => {
+  await ensureMeta();
+  if (browseReady) return;
+  browseReady = true;
   fillSorts();
   $('#wsPeriod').replaceChildren(...Object.entries(WS.meta.periods).map(([k, v]) => h('option', { value: k, selected: k === '7' }, v)));
   $('#wsVersion').replaceChildren(h('option', { value: '' }, 'Any game version'), ...WS.meta.versions.map((v) => h('option', { value: v }, v)));
   $('#wsType').replaceChildren(h('option', { value: '' }, 'Any type'), ...WS.meta.types.map((v) => h('option', { value: v }, v)));
+  fillSorts();
   syncPeriod();
   await doSearch(1);
 });
-const isGh = () => $('#wsSource').value === 'github';
 function fillSorts() {
   const sorts = isGh() ? WS.gh.sorts : WS.meta.sorts;
   $('#wsSort').replaceChildren(...Object.entries(sorts).map(([k, v]) => h('option', { value: k }, v)));
@@ -348,24 +510,20 @@ const doSearch = guard(async (page) => {
     ? await call('github:search', { text, sort: $('#wsSort').value, page })
     : await call('workshop:search', { text, sort: $('#wsSort').value, days: $('#wsPeriod').value, version: $('#wsVersion').value, type: $('#wsType').value, page });
   WS.total = r.total;
-  const installed = new Set(S.mods.map((m) => m.workshopId).filter(Boolean));
+  const installed = installedWorkshopIds();
+  const open = (it) => openDetail(isGh() ? 'github' : 'workshop', it.id);
   $('#wsGrid').replaceChildren(
     ...(r.items.length
       ? r.items.map((it) =>
-          h(
-            'div',
-            { class: 'card' },
-            h('img', { src: it.image, alt: '', loading: 'lazy' }),
-            h('div', { class: 'body' }, h('div', { class: 't' }, it.title), h('div', { class: 'a' }, it.author + (it.stars != null ? ` · ${it.stars} stars · ${it.updated}` : '')), it.description && h('div', { class: 'd' }, it.description)),
-            h(
-              'div',
-              { class: 'btns' },
-              isGh()
-                ? h('button', { class: 'primary', onclick: () => installGithub(it.id) }, 'Install latest')
-                : h('button', { class: installed.has(it.id) ? '' : 'primary', onclick: () => startDownload([it.id]) }, installed.has(it.id) ? 'Reinstall' : 'Download'),
-              h('button', { onclick: guard(() => call('shell:open', it.url)) }, isGh() ? 'GitHub' : 'Steam')
-            )
-          )
+          h('div', { class: 'card' },
+            h('img', { src: it.image, alt: '', loading: 'lazy', class: 'clickable', onclick: () => open(it) }),
+            h('div', { class: 'body' },
+              h('div', { class: 't clickable', onclick: () => open(it) }, it.title),
+              h('div', { class: 'a' }, it.author + (it.stars != null ? ` · ${it.stars} stars · ${it.updated}` : '')),
+              it.description && h('div', { class: 'd' }, it.description)),
+            h('div', { class: 'btns' },
+              dlButton(isGh() ? 'github' : 'workshop', it.id, it.title, true),
+              h('button', { onclick: () => open(it) }, 'Details')))
         )
       : [h('p', {}, 'No results.')])
   );
@@ -375,12 +533,6 @@ const doSearch = guard(async (page) => {
   $('#wsNext').disabled = r.items.length === 0 || (pages ? page >= pages : false);
 });
 $('#wsSource').addEventListener('change', () => { fillSorts(); syncPeriod(); doSearch(1); });
-const installGithub = guard(async (fullName) => {
-  toast(`Installing ${fullName}...`);
-  await call('github:install', fullName);
-  toast(`Installed ${fullName}`);
-  await loadLibrary(true);
-});
 $('#wsGo').addEventListener('click', () => doSearch(1));
 $('#wsText').addEventListener('keydown', (e) => e.key === 'Enter' && doSearch(1));
 $('#wsText').addEventListener('input', syncPeriod);
@@ -398,31 +550,123 @@ $('#wsDownloadIds').addEventListener(
     await startDownload(ids);
   })
 );
-$('#wsCollection').addEventListener(
-  'click',
-  guard(async () => {
-    const items = await call('workshop:collection', $('#wsIds').value.trim());
-    if (!items.length) return toast('That collection looks empty', true);
-    if (confirm(`Collection has ${items.length} items. Download them all?`)) await startDownload(items.map((i) => i.id));
-  })
-);
 
-let busy = false;
-async function startDownload(ids) {
-  if (busy) return toast('A download is already running', true);
-  busy = true;
-  showTab('browse');
-  $('#status').textContent = `Downloading ${ids.length} item(s)...`;
-  try {
-    const r = await call('dl:start', ids);
-    toast(`Installed ${r.installed.length}` + (r.failed.length ? `, failed ${r.failed.length} (see log)` : ''), r.failed.length > 0);
-  } catch (e) {
-    toast(e.message, true);
-  } finally {
-    busy = false;
-    await loadLibrary(true);
+// ---------- download queue ----------
+const Q = { items: [], byKey: new Map(), warnings: [], running: false };
+let idleWaiters = [];
+let lastDone = 0;
+let reloadTimer = null;
+let clearTimer = null;
+const BASE_LABEL = { workshop: 'Download', github: 'Install latest' };
+
+function dlState(kind, id, base) {
+  const it = Q.byKey.get(`${kind}:${id}`);
+  if (it) {
+    if (it.state === 'queued') return ['Queued', true];
+    if (it.state === 'downloading' || it.state === 'installing') return ['Downloading…', true];
+    if (it.state === 'failed') return ['Retry', false];
+    if (it.state === 'done') return ['Reinstall', false];
   }
+  if (kind === 'workshop' && installedWorkshopIds().has(id)) return ['Reinstall', false];
+  return [base || BASE_LABEL[kind], false];
 }
+function paintDl(b) {
+  const [label, disabled] = dlState(b.dataset.kind, b.dataset.id, b.dataset.base);
+  b.textContent = label;
+  b.disabled = disabled;
+}
+function dlButton(kind, id, title, primary = false, base = '') {
+  const b = h('button', { class: primary ? 'primary' : '', 'data-dl': '1', 'data-kind': kind, 'data-id': id, 'data-base': base, onclick: () => enqueue([{ kind, id, title }]) });
+  paintDl(b);
+  return b;
+}
+const refreshDlButtons = () => document.querySelectorAll('button[data-dl]').forEach(paintDl);
+
+const enqueue = guard(async (entries) => applyQueue(await call('dl:enqueue', entries)));
+
+/** Queue workshop ids (strings or {id,title}); resolves when the queue has finished everything. */
+async function startDownload(items) {
+  const entries = items.map((x) => (typeof x === 'string' ? { kind: 'workshop', id: x, title: x } : { kind: 'workshop', ...x }));
+  const snap = await enqueue(entries);
+  if (snap && snap.running) await new Promise((resolve) => idleWaiters.push(resolve));
+}
+
+function applyQueue(snap) {
+  if (!snap) return snap;
+  Q.items = snap.items;
+  Q.byKey = new Map(snap.items.map((i) => [i.key, i]));
+  Q.warnings = snap.warnings;
+  Q.running = snap.running;
+  refreshDlButtons();
+  renderDlBar();
+  if (!$('#queuePanel').hidden) renderQueuePanel();
+  const done = Q.items.filter((i) => i.state === 'done').length;
+  if (done !== lastDone) {
+    lastDone = done;
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => loadLibrary(true), 700); // keeps Reinstall labels and the library current
+  }
+  return snap;
+}
+
+function renderDlBar() {
+  const bar = $('#dlbar');
+  const total = Q.items.length;
+  if (!total) {
+    bar.hidden = true;
+    $('#queuePanel').hidden = true;
+    return;
+  }
+  const finished = Q.items.filter((i) => i.state === 'done' || i.state === 'failed').length;
+  const failed = Q.items.filter((i) => i.state === 'failed').length;
+  const cur = Q.items.find((i) => i.state === 'downloading' || i.state === 'installing');
+  const queued = Q.items.filter((i) => i.state === 'queued').length;
+  const frac = (finished + (cur ? (cur.state === 'installing' ? 0.95 : Math.min(0.9, (cur.percent || 0) / 100)) : 0)) / total;
+  let text;
+  if (cur) text = `${cur.state === 'installing' ? 'Installing' : 'Downloading'} ${cur.title}${cur.dep ? ' (required)' : ''} · ${finished}/${total}`;
+  else if (queued) text = `Waiting for SteamCMD · ${finished}/${total}`;
+  else text = failed ? `Finished with ${failed} failed · ${finished}/${total}` : `Done · ${total} installed`;
+  $('#dlText').textContent = text;
+  $('#dlFill').style.width = Math.round(frac * 100) + '%';
+  bar.className = !Q.running && !queued ? (failed ? 'err' : 'idle') : '';
+  bar.hidden = false;
+}
+
+function renderQueuePanel() {
+  const STATE = { queued: 'queued', downloading: 'downloading', installing: 'installing', done: 'done', failed: 'failed' };
+  $('#queueList').replaceChildren(
+    ...Q.items.map((i) =>
+      h('div', { class: 'q-row' },
+        h('span', { class: 'q-state ' + i.state }, STATE[i.state]),
+        h('span', { class: 'name', title: i.reason || i.title }, i.title + (i.dep ? ` (required by ${i.requiredBy})` : ''), i.reason ? ' · ' + i.reason : ''),
+        i.state === 'queued' && h('button', { onclick: guard(async () => applyQueue(await call('dl:cancel', i.key))) }, 'Cancel'),
+        i.state === 'failed' && h('button', { onclick: () => enqueue([{ kind: i.kind, id: i.id, title: i.title }]) }, 'Retry'))
+    ),
+    ...Q.warnings.map((w) => h('div', { class: 'q-warn' }, `⚠ ${w.requiredBy} needs ${w.displayName}, which has no Workshop link, so it was not fetched. Search for it in Browse mods.`))
+  );
+}
+$('#dlbar').addEventListener('click', () => {
+  const p = $('#queuePanel');
+  p.hidden = !p.hidden;
+  if (!p.hidden) renderQueuePanel();
+});
+$('#queueClear').addEventListener('click', guard(async () => applyQueue(await call('dl:clearFinished', { failed: true }))));
+
+window.api.onQueue((type, snap) => {
+  applyQueue(snap);
+  if (type !== 'idle') return;
+  const ok = snap.items.filter((i) => i.state === 'done').length;
+  const bad = snap.items.filter((i) => i.state === 'failed').length;
+  if (snap.items.length) toast(`Downloads finished: ${ok} installed` + (bad ? `, ${bad} failed (click the progress bar)` : '') + (snap.warnings.length ? `, ${snap.warnings.length} requirement(s) could not be fetched` : ''), bad > 0);
+  const waiters = idleWaiters;
+  idleWaiters = [];
+  waiters.forEach((r) => r());
+  loadLibrary(true);
+  clearTimeout(clearTimer);
+  if (!bad && !snap.warnings.length) clearTimer = setTimeout(() => !Q.running && call('dl:clearFinished', {}).then(applyQueue).catch(() => {}), 6000);
+});
+call('dl:snapshot').then(applyQueue).catch(() => {});
+
 window.api.onLog((line) => {
   const pre = $('#log');
   pre.textContent += line + '\n';
@@ -456,7 +700,6 @@ $('#btnDetect').addEventListener(
   })
 );
 $('#btnSaveSteamcmd').addEventListener('click', guard(async () => { await call('settings:set', { steamcmdPath: $('#setSteamcmd').value.trim() }); toast('Saved'); }));
-
 $('#btnSaveGithub').addEventListener('click', guard(async () => { await call('settings:set', { githubToken: $('#setGithub').value.trim() }); toast('Saved'); }));
 
 // ---------- start ----------

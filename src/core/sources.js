@@ -84,6 +84,36 @@ async function crossCheckGithub(mod, token) {
   return r.items.filter((i) => similar(i.title, mod.name) || similar(i.id.split('/')[1], mod.name)).slice(0, 3);
 }
 
+/** Repo info plus README text, shaped like the other detail views. */
+async function githubDetail(fullName, token = '') {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(fullName)) throw new Error('Bad repository name');
+  const r = await (await gh(`https://api.github.com/repos/${fullName}`, token)).json();
+  let readme = '';
+  try {
+    readme = await (await gh(`https://api.github.com/repos/${fullName}/readme`, token, 'application/vnd.github.raw+json')).text();
+  } catch (e) {
+    if (/rate limit/.test(e.message)) throw e;
+  }
+  return {
+    kind: 'github',
+    id: r.full_name,
+    title: r.full_name,
+    image: r.owner.avatar_url,
+    author: r.owner.login,
+    url: r.html_url,
+    meta: [
+      ['Stars', String(r.stargazers_count)],
+      ['Forks', String(r.forks_count)],
+      ['License', r.license && r.license.spdx_id && r.license.spdx_id !== 'NOASSERTION' ? r.license.spdx_id : ''],
+      ['Created', (r.created_at || '').slice(0, 10)],
+      ['Last push', (r.pushed_at || '').slice(0, 10)],
+      ['Homepage', r.homepage || ''],
+    ].filter(([, v]) => v),
+    description: (r.description ? r.description + '\n\n' : '') + readme.slice(0, 12000),
+    tags: r.topics || [],
+  };
+}
+
 /** Download the latest release zip (or the default branch if no release) and install it into Mods/. */
 async function installGithub(fullName, modsDir, token = '') {
   if (!/^[\w.-]+\/[\w.-]+$/.test(fullName)) throw new Error('Bad repository name');
@@ -109,4 +139,4 @@ async function installGithub(fullName, modsDir, token = '') {
   }
 }
 
-module.exports = { detectLinks, normalizeName, similar, GH_SORTS, searchGithub, crossCheckGithub, installGithub };
+module.exports = { githubDetail, detectLinks, normalizeName, similar, GH_SORTS, searchGithub, crossCheckGithub, installGithub };

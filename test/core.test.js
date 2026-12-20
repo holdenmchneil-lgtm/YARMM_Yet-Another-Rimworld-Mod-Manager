@@ -9,9 +9,9 @@ const AdmZip = require('adm-zip');
 const { parseAbout, scanMods, indexById, validate } = require('../src/core/mods');
 const { readConfig, writeConfig, parseActiveFromXml } = require('../src/core/modsconfig');
 const { sortMods } = require('../src/core/sort');
-const { createStore, planList } = require('../src/core/modlists');
+const { createStore, planList, fillPackageIds } = require('../src/core/modlists');
 const { importZip } = require('../src/core/importer');
-const { parseRegOutput, shortVersion } = require('../src/core/paths');
+const { parseRegOutput, shortVersion, findExe } = require('../src/core/paths');
 const workshop = require('../src/core/workshop');
 const { parseLine } = require('../src/core/steamcmd');
 const sources = require('../src/core/sources');
@@ -230,4 +230,224 @@ test('importZip honours a folder name override (used for GitHub zipballs)', () =
   const r = importZip(zp, path.join(d, 'Mods'), 'repo');
   assert.equal(path.basename(r.folder), 'repo');
   assert.ok(fs.existsSync(path.join(r.folder, 'About', 'About.xml')));
+});
+
+test('collection-born modlist resolves through workshopId, then fills packageIds', () => {
+  const d = tmp();
+  const store = createStore(path.join(d, 'lists'));
+  store.saveCollection('From Steam', [{ id: '111111', title: 'Alpha' }, { id: '222222', title: 'Beta' }]);
+  const list = store.get('From Steam');
+  assert.equal(list.mods[0].packageId, '');
+  const installed = { packageId: 'a.alpha', workshopId: '111111' };
+  const plan = planList(list, new Map([['a.alpha', installed]]), new Map([['111111', installed]]));
+  assert.deepEqual(plan.active, ['a.alpha']);
+  assert.equal(plan.missing[0].workshopId, '222222');
+  assert.deepEqual(plan.resolved, [{ workshopId: '111111', packageId: 'a.alpha' }]);
+  const filled = fillPackageIds(list, plan.resolved);
+  assert.equal(filled[0].packageId, 'a.alpha');
+  assert.equal(filled[1].packageId, '');
+  const links = store.workshopLinks('From Steam');
+  assert.equal(links.count, 2);
+  assert.ok(links.text.includes('filedetails/?id=111111'));
+});
+
+test('modlist import accepts a text file of Workshop ids and links', () => {
+  const d = tmp();
+  const store = createStore(path.join(d, 'lists'));
+  const f = path.join(d, 'ids.txt');
+  fs.writeFileSync(f, '2009463077\nhttps://steamcommunity.com/sharedfiles/filedetails/?id=818773962\n');
+  const l = store.importFrom(f);
+  assert.deepEqual(l.mods.map((m) => m.workshopId), ['2009463077', '818773962']);
+});
+
+test('bbcodeToText strips Steam markup', () => {
+  const t = workshop.bbcodeToText('[h1]Title[/h1]\n[b]Bold[/b] and [url=https://x.test]a link[/url]\n[list][*]one[*]two[/list][img]http://i/a.png[/img]');
+  assert.ok(t.includes('Title') && t.includes('Bold') && t.includes('a link (https://x.test)'));
+  assert.ok(t.includes('- one') && t.includes('- two'));
+  assert.ok(!t.includes('[') && !t.includes('a.png'));
+});
+
+test('workshop details and collection detail use the Steam API shapes (stubbed fetch)', async () => {
+  const realFetch = global.fetch;
+  global.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    const body = String(opts.body || '');
+    const json = (o) => ({ ok: true, status: 200, json: async () => o, text: async () => '' });
+    if (u.includes('GetCollectionDetails')) return json({ response: { collectiondetails: [{ publishedfileid: '9', children: [{ publishedfileid: '1' }, { publishedfileid: '2' }] }] } });
+    if (u.includes('GetPublishedFileDetails')) {
+      const ids = [...body.matchAll(/publishedfileids%5B\d+%5D=(\d+)/g)].map((m) => m[1]);
+      return json({ response: { publishedfiledetails: ids.map((id) => ({ publishedfileid: id, result: 1, title: 'T' + id, description: '[b]d[/b]', preview_url: 'https://img/' + id, file_type: id === '9' ? 2 : 0, creator: '', lifetime_subscriptions: 1234, time_updated: 1700000000, tags: [{ tag: '1.5' }] })) } });
+    }
+    throw new Error('unexpected ' + u);
+  };
+  try {
+    const d = await workshop.details('1');
+    assert.equal(d.kind, 'workshop');
+    assert.equal(d.title, 'T1');
+    assert.equal(d.description, 'd');
+    assert.deepEqual(d.tags, ['1.5']);
+    assert.ok(d.meta.some(([k, v]) => k === 'Subscribers' && v === '1,234'));
+    const c = await workshop.collectionDetail('https://steamcommunity.com/sharedfiles/filedetails/?id=9');
+    assert.equal(c.kind, 'collection');
+    assert.deepEqual(c.items, [{ id: '1', title: 'T1' }, { id: '2', title: 'T2' }]);
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+test('collections section url and findExe', () => {
+  const u = new URL(workshop.buildUrl({ section: 'collections', sort: 'trend', days: 7 }));
+  assert.equal(u.searchParams.get('section'), 'collections');
+  const d = tmp();
+  assert.equal(findExe(d), '');
+  fs.writeFileSync(path.join(d, 'RimWorldWin64.exe'), '');
+  assert.equal(findExe(d), path.join(d, 'RimWorldWin64.exe'));
+});
+
+// ---------- download queue + dependency resolution ----------
+const { DownloadQueue } = require('../src/core/queue');
+const { findMissingDeps } = require('../src/core/deps');
+const { parseEvent } = require('../src/core/steamcmd');
+
+const runQueue = async (q, entries) => {
+  const idle = new Promise((r) => q.once('idle', r));
+  q.add(entries);
+  return idle;
+};
+const fakeDownloader = (log, failIds = []) => async (ids, onEvent) => {
+  log.push(['batch', [...ids]]);
+  const ok = [];
+  const failed = [];
+  for (const id of ids) {
+    onEvent({ type: 'start', id });
+    onEvent({ type: 'percent', percent: 50 });
+    if (failIds.includes(id)) {
+      onEvent({ type: 'fail', id, reason: 'Failure' });
+      failed.push({ id, reason: 'Failure' });
+    } else {
+      onEvent({ type: 'ok', id });
+      ok.push(id);
+    }
+  }
+  return { ok, failed };
+};
+
+test('queue downloads required mods automatically, and requirements of requirements', async () => {
+  const log = [];
+  const tree = { '100': ['200'], '200': ['300'], '300': [] }; // A needs Harmony-like B, B needs C
+  const q = new DownloadQueue({
+    downloadWorkshop: fakeDownloader(log),
+    installWorkshop: async (id) => 'folder-' + id,
+    inspect: (folder) => {
+      const id = folder.replace('folder-', '');
+      return { title: 'Mod' + id, queue: tree[id].map((d) => ({ kind: 'workshop', id: d, title: 'Dep' + d, dep: true })), unresolved: id === '300' ? [{ packageId: 'x.y', displayName: 'Mystery' }] : [] };
+    },
+  });
+  const snap = await runQueue(q, [{ kind: 'workshop', id: '100', title: 'Wanted' }]);
+  assert.deepEqual(snap.items.map((i) => [i.id, i.state]), [['100', 'done'], ['200', 'done'], ['300', 'done']]);
+  assert.equal(snap.items[1].dep, true);
+  assert.equal(snap.items[1].requiredBy, 'Mod100');
+  assert.deepEqual(log.map((l) => l[1]), [['100'], ['200'], ['300']]);
+  assert.equal(snap.warnings.length, 1);
+  assert.equal(snap.warnings[0].displayName, 'Mystery');
+});
+
+test('queue batches everything queued together, dedupes, and one failure does not stop the rest', async () => {
+  const log = [];
+  const q = new DownloadQueue({ downloadWorkshop: fakeDownloader(log, ['2']), installWorkshop: async (id) => 'f' + id });
+  const snap = await runQueue(q, [{ kind: 'workshop', id: '1' }, { kind: 'workshop', id: '2' }, { kind: 'workshop', id: '3' }, { kind: 'workshop', id: '1' }]);
+  assert.equal(log.length, 1);
+  assert.deepEqual(log[0][1], ['1', '2', '3']);
+  const st = Object.fromEntries(snap.items.map((i) => [i.id, i.state]));
+  assert.deepEqual(st, { 1: 'done', 2: 'failed', 3: 'done' });
+  assert.equal(snap.items.find((i) => i.id === '2').reason, 'Failure');
+});
+
+test('items added while a download is running are queued behind it (never blocked)', async () => {
+  const log = [];
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const q = new DownloadQueue({
+    downloadWorkshop: async (ids, onEvent) => {
+      log.push([...ids]);
+      if (ids.includes('1')) await gate;
+      ids.forEach((id) => onEvent({ type: 'ok', id }));
+      return { ok: ids, failed: [] };
+    },
+    installWorkshop: async (id) => 'f' + id,
+  });
+  const idle = new Promise((r) => q.once('idle', r));
+  q.add([{ kind: 'workshop', id: '1' }]);
+  await new Promise((r) => setTimeout(r, 20));
+  const mid = q.add([{ kind: 'workshop', id: '2' }, { kind: 'workshop', id: '3' }]);
+  assert.equal(mid.items.find((i) => i.id === '1').state, 'downloading');
+  assert.equal(mid.items.find((i) => i.id === '2').state, 'queued');
+  assert.equal(q.cancel('workshop:3').items.length, 2); // queued items can be cancelled
+  release();
+  const snap = await idle;
+  assert.deepEqual(log, [['1'], ['2']]);
+  assert.ok(snap.items.every((i) => i.state === 'done'));
+});
+
+test('queue handles GitHub items and a downloader that throws', async () => {
+  const q = new DownloadQueue({
+    downloadWorkshop: async () => { throw new Error('SteamCMD not found'); },
+    installWorkshop: async () => 'x',
+    installGithub: async (full) => ({ folder: 'gh-' + full }),
+    inspect: (folder) => ({ title: folder }),
+  });
+  const snap = await runQueue(q, [{ kind: 'workshop', id: '5' }, { kind: 'github', id: 'owner/repo', title: 'owner/repo' }]);
+  const w = snap.items.find((i) => i.kind === 'workshop');
+  const g = snap.items.find((i) => i.kind === 'github');
+  assert.equal(w.state, 'failed');
+  assert.match(w.reason, /SteamCMD not found/);
+  assert.equal(g.state, 'done');
+  assert.equal(g.title, 'gh-owner/repo');
+});
+
+test('a retried failed item goes back in the queue; a new session clears old finished items', async () => {
+  let fail = true;
+  const q = new DownloadQueue({
+    downloadWorkshop: async (ids, onEvent) => (fail ? { ok: [], failed: ids.map((id) => ({ id, reason: 'nope' })) } : (ids.forEach((id) => onEvent({ type: 'ok', id })), { ok: ids, failed: [] })),
+    installWorkshop: async (id) => 'f' + id,
+  });
+  let snap = await runQueue(q, [{ kind: 'workshop', id: '7' }]);
+  assert.equal(snap.items[0].state, 'failed');
+  fail = false;
+  snap = await runQueue(q, [{ kind: 'workshop', id: '7' }]);
+  assert.equal(snap.items.length, 1);
+  assert.equal(snap.items[0].state, 'done');
+  snap = await runQueue(q, [{ kind: 'workshop', id: '8' }]);
+  assert.deepEqual(snap.items.map((i) => i.id), ['8']);
+});
+
+test('findMissingDeps: skips installed, official and duplicates; uses URL id, then known ids', () => {
+  const about = parseAbout(about_({
+    id: 'a.mod',
+    deps: [
+      { id: 'brrainz.harmony', url: '' },
+      { id: 'ludeon.rimworld.royalty', url: '' },
+      { id: 'already.here', url: 'steam://url/CommunityFilePage/555555' },
+      { id: 'needs.fetch', url: 'steam://url/CommunityFilePage/777777' },
+      { id: 'no.link', url: '' },
+    ],
+  }));
+  const r = findMissingDeps(about, '1.5', new Set(['already.here']), new Set());
+  assert.deepEqual(r.queue.map((q) => q.id).sort(), ['2009463077', '777777']);
+  assert.deepEqual(r.unresolved.map((u) => u.packageId), ['no.link']);
+  // already installed by Workshop id: not queued again
+  const r2 = findMissingDeps(about, '1.5', new Set(), new Set(['555555', '777777', '2009463077']));
+  assert.deepEqual(r2.queue, []);
+});
+
+function about_(o) {
+  return `<ModMetaData><name>${o.id}</name><packageId>${o.id}</packageId><modDependencies>${o.deps.map((d) => `<li><packageId>${d.id}</packageId><displayName>${d.id}</displayName><steamWorkshopUrl>${d.url}</steamWorkshopUrl></li>`).join('')}</modDependencies></ModMetaData>`;
+}
+
+test('steamcmd event parsing', () => {
+  assert.deepEqual(parseEvent('Success. Downloaded item 123 to "x" (9 bytes)'), { type: 'ok', id: '123' });
+  assert.deepEqual(parseEvent('ERROR! Download item 5 failed (Timeout).'), { type: 'fail', id: '5', reason: 'Timeout' });
+  assert.deepEqual(parseEvent('Downloading item 77 ...'), { type: 'start', id: '77' });
+  assert.deepEqual(parseEvent('Update state (0x61) downloading, progress: 45.50 (10 / 20)'), { type: 'percent', percent: 45.5 });
+  assert.equal(parseEvent('Loading Steam API...OK'), null);
 });

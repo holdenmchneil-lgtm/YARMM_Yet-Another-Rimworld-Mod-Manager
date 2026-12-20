@@ -11,4 +11,8 @@ async function call(channel, ...args) {
 contextBridge.exposeInMainWorld('api', {
   call,
   onLog: (fn) => ipcRenderer.on('dl:log', (_e, line) => fn(line)),
+  onQueue: (fn) => {
+    ipcRenderer.on('queue:update', (_e, snap) => fn('update', snap));
+    ipcRenderer.on('queue:idle', (_e, snap) => fn('idle', snap));
+  },
 });

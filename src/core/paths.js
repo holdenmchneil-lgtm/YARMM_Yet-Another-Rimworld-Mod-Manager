@@ -20,6 +20,15 @@ function configDir() {
 
 const modsConfigPath = () => path.join(configDir(), 'ModsConfig.xml');
 
+/** The game executable inside the install folder (GOG and Steam both use RimWorldWin64.exe). */
+function findExe(gameDir) {
+  for (const n of ['RimWorldWin64.exe', 'RimWorldWin.exe']) {
+    const p = path.join(gameDir || '', n);
+    if (gameDir && fs.existsSync(p)) return p;
+  }
+  return '';
+}
+
 function readGameVersion(gameDir) {
   try {
     return fs.readFileSync(path.join(gameDir, 'Version.txt'), 'utf8').split(/\r?\n/)[0].trim();
@@ -91,6 +100,7 @@ module.exports = {
   configDir,
   modsConfigPath,
   readGameVersion,
+  findExe,
   shortVersion,
   parseRegOutput,
   detectGog,

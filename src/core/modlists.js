@@ -4,8 +4,13 @@ const path = require('path');
 const { parseActiveFromXml } = require('./modsconfig');
 
 const safeName = (n) => String(n || '').trim().replace(/[^\w .-]/g, '_').slice(0, 80) || 'modlist';
+const wsLink = (id) => `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
 
-/** Saved modlists live as one JSON file each: { name, saved, mods: [{packageId, name, workshopId}] } */
+/**
+ * A modlist is the same thing as a Workshop collection: an ordered list of mods.
+ * Entries: { packageId, name, workshopId }. Entries that came from a collection start with an empty
+ * packageId and are matched through workshopId once the mod is installed (see planList / fillPackageIds).
+ */
 function createStore(dir) {
   const file = (name) => path.join(dir, `${safeName(name)}.json`);
   return {
@@ -33,10 +38,14 @@ function createStore(dir) {
       const list = {
         name: String(name).trim(),
         saved: new Date().toISOString(),
-        mods: mods.map((m) => ({ packageId: m.packageId, name: m.name || m.packageId, workshopId: m.workshopId || '' })),
+        mods: mods.map((m) => ({ packageId: String(m.packageId || '').toLowerCase(), name: m.name || m.packageId || m.workshopId, workshopId: m.workshopId ? String(m.workshopId) : '' })),
       };
       fs.writeFileSync(file(name), JSON.stringify(list, null, 2));
       return list;
+    },
+    /** Save a Workshop collection's items as a modlist. */
+    saveCollection(name, items) {
+      return this.save(name, items.map((i) => ({ packageId: '', name: i.title || i.id, workshopId: i.id })));
     },
     remove(name) {
       fs.rmSync(file(name), { force: true });
@@ -44,35 +53,60 @@ function createStore(dir) {
     exportTo(name, dest) {
       fs.copyFileSync(file(name), dest);
     },
-    /** Accepts our JSON, or any XML with an <activeMods> block (ModsConfig.xml, shared lists). */
+    /** One Workshop link per line for every entry that has a Workshop id. */
+    workshopLinks(name) {
+      const l = this.get(name);
+      const withId = l.mods.filter((m) => m.workshopId);
+      return { text: withId.map((m) => wsLink(m.workshopId)).join('\n'), count: withId.length, skipped: l.mods.length - withId.length };
+    },
+    /** Accepts our JSON, any XML with <activeMods>, or a text file of Workshop ids/links. */
     importFrom(src) {
       const raw = fs.readFileSync(src, 'utf8');
       const base = path.basename(src, path.extname(src));
-      let list;
       if (raw.trimStart().startsWith('{')) {
         const j = JSON.parse(raw);
         if (!Array.isArray(j.mods)) throw new Error('Not a modlist file');
-        list = { name: j.name || base, mods: j.mods };
-      } else {
-        const ids = parseActiveFromXml(raw);
-        if (!ids.length) throw new Error('No active mods found in that file');
-        list = { name: base, mods: ids.map((packageId) => ({ packageId, name: packageId, workshopId: '' })) };
+        return this.save(j.name || base, j.mods);
       }
-      return this.save(list.name, list.mods);
+      const ids = parseActiveFromXml(raw);
+      if (ids.length) return this.save(base, ids.map((packageId) => ({ packageId, name: packageId, workshopId: '' })));
+      const wsIds = require('./workshop').parseInput(raw);
+      if (wsIds.length) return this.save(base, wsIds.map((id) => ({ packageId: '', name: id, workshopId: id })));
+      throw new Error('No mods found in that file');
     },
   };
 }
 
-/** Split a modlist into what is installed (in list order) and what is missing. */
-function planList(list, byId) {
+/**
+ * Split a modlist into what is installed (in list order) and what is missing.
+ * Entries match by packageId, or by workshopId through the byWorkshop map (workshopId -> mod).
+ * `resolved` lists the workshopId -> packageId pairs discovered, so the stored list can be completed.
+ */
+function planList(list, byId, byWorkshop = new Map()) {
   const active = [];
   const missing = [];
+  const resolved = [];
   for (const m of list.mods) {
-    const id = String(m.packageId).toLowerCase();
-    if (byId.has(id)) active.push(id);
-    else missing.push(m);
+    const id = String(m.packageId || '').toLowerCase();
+    if (id && byId.has(id)) {
+      active.push(id);
+      continue;
+    }
+    const hit = m.workshopId && byWorkshop.get(String(m.workshopId));
+    if (hit) {
+      active.push(hit.packageId);
+      resolved.push({ workshopId: String(m.workshopId), packageId: hit.packageId });
+      continue;
+    }
+    missing.push(m);
   }
-  return { active, missing };
+  return { active, missing, resolved };
 }
 
-module.exports = { createStore, planList };
+/** Fill empty packageIds from resolved pairs. */
+function fillPackageIds(list, resolved) {
+  const map = new Map(resolved.map((r) => [r.workshopId, r.packageId]));
+  return list.mods.map((m) => (!m.packageId && m.workshopId && map.has(String(m.workshopId)) ? { ...m, packageId: map.get(String(m.workshopId)) } : m));
+}
+
+module.exports = { createStore, planList, fillPackageIds };
