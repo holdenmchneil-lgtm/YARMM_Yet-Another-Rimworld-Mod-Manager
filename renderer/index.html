@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src https: data:; style-src 'self'; script-src 'self'">
+<title>RimWorld Mod Manager</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>RimWorld Mod Manager</h1>
+  <nav id="tabs">
+    <button data-tab="library" class="on">Library</button>
+    <button data-tab="lists">Modlists</button>
+    <button data-tab="browse">Browse Workshop</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <span id="status"></span>
+</header>
+
+<main>
+  <!-- Library -->
+  <section id="tab-library">
+    <div class="toolbar">
+      <button id="btnApply" class="primary">Apply to game</button>
+      <button id="btnSort">Auto-sort</button>
+      <button id="btnReload">Reload</button>
+      <button id="btnSaveList">Save as modlist</button>
+      <button id="btnClear">Disable all</button>
+      <span class="spacer"></span>
+      <button id="btnImportZip">Import zip</button>
+      <button id="btnImportFolder">Import folder</button>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <h2>Active <span id="activeCount"></span> <small>drag to reorder</small></h2>
+        <ul id="activeList" class="mods"></ul>
+      </div>
+      <div class="col">
+        <h2>Available <span id="availCount"></span></h2>
+        <div class="filters">
+          <input id="libFilter" type="search" placeholder="Filter by name, author or id">
+          <select id="libSource">
+            <option value="">All sources</option>
+            <option value="workshop">Workshop</option>
+            <option value="local">Local</option>
+            <option value="official">Official</option>
+          </select>
+          <select id="libAvail">
+            <option value="">Any availability</option>
+            <option value="multi">On several platforms</option>
+            <option value="single">On one platform only</option>
+            <option value="nosteam">Not on Steam Workshop</option>
+            <option value="none">No known source</option>
+          </select>
+        </div>
+        <ul id="availList" class="mods"></ul>
+      </div>
+    </div>
+    <div id="issues"></div>
+  </section>
+
+  <!-- Modlists -->
+  <section id="tab-lists" hidden>
+    <div class="toolbar">
+      <button id="btnImportList">Import list or ModsConfig.xml</button>
+    </div>
+    <ul id="listsList" class="plain"></ul>
+  </section>
+
+  <!-- Browse -->
+  <section id="tab-browse" hidden>
+    <div class="toolbar wrap">
+      <select id="wsSource"><option value="workshop">Steam Workshop</option><option value="github">GitHub</option></select>
+      <input id="wsText" type="search" placeholder="Search mods">
+      <select id="wsSort"></select>
+      <select id="wsPeriod"></select>
+      <select id="wsVersion"></select>
+      <select id="wsType"></select>
+      <button id="wsGo" class="primary">Search</button>
+    </div>
+    <div class="toolbar wrap">
+      <textarea id="wsIds" rows="2" placeholder="Download by Workshop id or URL (several allowed), or paste a collection URL and press Import collection"></textarea>
+      <button id="wsDownloadIds">Download</button>
+      <button id="wsCollection">Import collection</button>
+    </div>
+    <div id="wsGrid" class="grid"></div>
+    <div class="toolbar">
+      <button id="wsPrev">Previous</button>
+      <span id="wsPage"></span>
+      <button id="wsNext">Next</button>
+    </div>
+    <h2>Download log</h2>
+    <pre id="log"></pre>
+  </section>
+
+  <!-- Settings -->
+  <section id="tab-settings" hidden>
+    <label>RimWorld folder (the one containing Data and Mods)</label>
+    <div class="row"><input id="setGameDir" type="text" readonly><button id="btnPickGame">Browse</button><button id="btnDetect">Detect GOG install</button></div>
+    <div id="detected"></div>
+    <label>SteamCMD path (optional, leave empty to let the app download its own)</label>
+    <div class="row"><input id="setSteamcmd" type="text"><button id="btnSaveSteamcmd">Save</button></div>
+    <label>GitHub token (optional, raises the search rate limit)</label>
+    <div class="row"><input id="setGithub" type="password"><button id="btnSaveGithub">Save</button></div>
+    <label>ModsConfig.xml used by the game</label>
+    <div class="row"><input id="setConfig" type="text" readonly></div>
+    <p class="note">Close RimWorld before pressing Apply. The previous ModsConfig.xml is kept next to it as ModsConfig.xml.bak.</p>
+  </section>
+</main>
+
+<dialog id="askDialog">
+  <form method="dialog">
+    <label id="askLabel"></label>
+    <input id="askInput" type="text">
+    <menu><button value="ok" class="primary">OK</button><button value="cancel" formnovalidate>Cancel</button></menu>
+  </form>
+</dialog>
+<div id="toast"></div>
+<script src="renderer.js"></script>
+</body>
+</html>

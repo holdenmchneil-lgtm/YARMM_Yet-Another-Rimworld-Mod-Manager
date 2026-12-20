@@ -1,0 +1,19 @@
+{
+  "name": "rimworld-modmgr",
+  "version": "0.1.0",
+  "description": "RimWorld mod manager (GOG-friendly): Workshop search/download via SteamCMD, enable/disable mods, modlists",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "cheerio": "^1.0.0",
+    "fast-xml-parser": "^4.5.0"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  },
+  "license": "MIT"
+}
