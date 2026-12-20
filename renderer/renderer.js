@@ -480,6 +480,87 @@ $('#btnImportList').addEventListener(
   })
 );
 
+// ---------- exclude-DLC picker ----------
+function fillDlc(el, onChange) {
+  if (el.dataset.ready) return;
+  el.dataset.ready = '1';
+  let t;
+  el.querySelector('.multi-body').replaceChildren(
+    ...WS.meta.dlcs.map((n) =>
+      h('label', {}, h('input', { type: 'checkbox', value: n, onchange: () => {
+        const c = getDlc(el).length;
+        el.querySelector('summary').textContent = c ? `Exclude DLC (${c})` : 'Exclude DLC';
+        clearTimeout(t);
+        t = setTimeout(onChange, 300);
+      } }), n)
+    )
+  );
+}
+const getDlc = (el) => [...el.querySelectorAll('input:checked')].map((i) => i.value);
+document.addEventListener('click', (e) => document.querySelectorAll('details.multi[open]').forEach((d) => !d.contains(e.target) && d.removeAttribute('open')));
+
+// ---------- hover preview tile (like the Steam workshop) ----------
+const hover = { timer: null, key: '' };
+function hideHover() {
+  clearTimeout(hover.timer);
+  hover.key = '';
+  $('#hoverTile').hidden = true;
+}
+function attachHover(card, kind, it) {
+  card.addEventListener('mouseenter', () => {
+    clearTimeout(hover.timer);
+    hover.timer = setTimeout(() => showHover(card, kind, it), 350); // dwell first, so just moving the mouse over the grid makes no requests
+  });
+  card.addEventListener('mouseleave', hideHover);
+}
+async function showHover(card, kind, it) {
+  const key = kind + ':' + it.id;
+  hover.key = key;
+  let pv;
+  if (kind === 'github') {
+    pv = { kind: 'github', title: it.id, description: it.description, tags: [], subscribers: '', size: '', updated: it.updated, stars: it.stars };
+  } else {
+    try {
+      pv = await call('workshop:preview', it.id);
+    } catch {
+      return; // a missing preview is not worth an error toast
+    }
+  }
+  if (hover.key !== key) return; // the mouse has moved on
+  renderHover(pv);
+  const t = $('#hoverTile');
+  t.style.visibility = 'hidden';
+  t.hidden = false;
+  const r = card.getBoundingClientRect();
+  let left = r.right + 8;
+  if (left + t.offsetWidth > innerWidth - 8) left = Math.max(8, r.left - t.offsetWidth - 8);
+  t.style.left = left + 'px';
+  t.style.top = Math.max(8, Math.min(r.top, innerHeight - t.offsetHeight - 8)) + 'px';
+  t.style.visibility = 'visible';
+}
+function renderHover(pv) {
+  const parts = [h('div', { class: 'pv-title' }, pv.title)];
+  if (pv.description) parts.push(h('div', { class: 'pv-desc' }, pv.description));
+  if (pv.kind === 'collection') {
+    parts.push(h('div', { class: 'pv-h' }, `Contains ${pv.itemCount} item${pv.itemCount === 1 ? '' : 's'}`));
+    const tiles = pv.thumbs.map((x) => h('img', { src: x.image, alt: '', title: x.title }));
+    if (pv.itemCount > pv.thumbs.length) tiles.push(h('div', { class: 'pv-more' }, `+${pv.itemCount - pv.thumbs.length}`));
+    parts.push(h('div', { class: 'pv-grid' }, tiles));
+    if (pv.linkedCount) {
+      parts.push(h('div', { class: 'pv-h' }, `Has ${pv.linkedCount} linked collection${pv.linkedCount === 1 ? '' : 's'}`));
+      parts.push(h('div', { class: 'pv-grid' }, pv.linked.map((x) => h('img', { src: x.image, alt: '', title: x.title }))));
+    }
+  } else {
+    const bits = pv.kind === 'github' ? [pv.stars != null && `${pv.stars} stars`, pv.updated && `updated ${pv.updated}`] : [pv.subscribers && `${pv.subscribers} subscribers`, pv.size, pv.updated && `updated ${pv.updated}`];
+    const line = bits.filter(Boolean).join(' · ');
+    if (line) parts.push(h('div', { class: 'pv-meta' }, line));
+    if (pv.tags && pv.tags.length) parts.push(h('div', { class: 'tagrow' }, pv.tags.map((t) => h('span', { class: 'badge' }, t))));
+  }
+  $('#hoverTile').replaceChildren(...parts);
+}
+window.addEventListener('blur', hideHover);
+document.querySelector('main').addEventListener('scroll', hideHover);
+
 // ---------- Workshop collections browser ----------
 let clReady = false;
 const ensureMeta = async () => {
@@ -491,7 +572,8 @@ const initCollections = guard(async () => {
   await ensureMeta();
   if (clReady) return;
   clReady = true;
-  $('#clSort').replaceChildren(...Object.entries(WS.meta.sorts).map(([k, v]) => h('option', { value: k }, v)));
+  $('#clSort').replaceChildren(...Object.entries(WS.meta.collectionSorts).map(([k, v]) => h('option', { value: k, selected: k === 'trend' }, v)));
+  fillDlc($('#clDlc'), () => doCollections(1));
   fillPer($('#clPer'));
   $('#clPeriod').replaceChildren(...Object.entries(WS.meta.periods).map(([k, v]) => h('option', { value: k, selected: k === '7' }, v)));
   syncClPeriod();
@@ -503,7 +585,7 @@ function syncClPeriod() {
 const doCollections = guard(async (page) => {
   CL.page = page;
   $('#clGrid').replaceChildren(h('p', {}, 'Loading...'));
-  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, perPage: Number($('#clPer').value), page });
+  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, excludeDlc: getDlc($('#clDlc')), perPage: Number($('#clPer').value), page });
   CL.total = r.total;
   $('#clGrid').replaceChildren(
     ...(r.items.length
@@ -517,6 +599,7 @@ const doCollections = guard(async (page) => {
         )
       : [h('p', {}, 'No results.')])
   );
+  [...$('#clGrid').children].forEach((el, i) => r.items[i] && attachHover(el, 'workshop', r.items[i]));
   const pages = CL.total ? Math.ceil(CL.total / Number($('#clPer').value)) : null;
   $('#clPage').textContent = `Page ${page}` + (pages ? ` of ${pages}` : '') + (CL.total ? ` (${CL.total.toLocaleString()} results)` : '');
   $('#clPrev').disabled = page <= 1;
@@ -544,6 +627,7 @@ const initBrowse = guard(async () => {
   browseReady = true;
   fillSorts();
   fillPer($('#wsPer'));
+  fillDlc($('#wsDlc'), () => doSearch(1));
   $('#wsPeriod').replaceChildren(...Object.entries(WS.meta.periods).map(([k, v]) => h('option', { value: k, selected: k === '7' }, v)));
   $('#wsVersion').replaceChildren(h('option', { value: '' }, 'Any game version'), ...WS.meta.versions.map((v) => h('option', { value: v }, v)));
   $('#wsType').replaceChildren(h('option', { value: '' }, 'Any type'), ...WS.meta.types.map((v) => h('option', { value: v }, v)));
@@ -554,7 +638,7 @@ const initBrowse = guard(async () => {
 function fillSorts() {
   const sorts = isGh() ? WS.gh.sorts : WS.meta.sorts;
   $('#wsSort').replaceChildren(...Object.entries(sorts).map(([k, v]) => h('option', { value: k }, v)));
-  for (const id of ['#wsPeriod', '#wsVersion', '#wsType']) $(id).hidden = isGh();
+  for (const id of ['#wsPeriod', '#wsVersion', '#wsType', '#wsDlc']) $(id).hidden = isGh();
 }
 function syncPeriod() {
   $('#wsPeriod').disabled = $('#wsSort').value !== 'trend' || !!$('#wsText').value.trim();
@@ -565,7 +649,7 @@ const doSearch = guard(async (page) => {
   const text = $('#wsText').value.trim();
   const r = isGh()
     ? await call('github:search', { text, sort: $('#wsSort').value, perPage: Number($('#wsPer').value), page })
-    : await call('workshop:search', { text, sort: $('#wsSort').value, days: $('#wsPeriod').value, version: $('#wsVersion').value, type: $('#wsType').value, perPage: Number($('#wsPer').value), page });
+    : await call('workshop:search', { text, sort: $('#wsSort').value, days: $('#wsPeriod').value, version: $('#wsVersion').value, type: $('#wsType').value, excludeDlc: getDlc($('#wsDlc')), perPage: Number($('#wsPer').value), page });
   WS.total = r.total;
   const installed = installedWorkshopIds();
   const open = (it) => openDetail(isGh() ? 'github' : 'workshop', it.id);
@@ -584,6 +668,7 @@ const doSearch = guard(async (page) => {
         )
       : [h('p', {}, 'No results.')])
   );
+  [...$('#wsGrid').children].forEach((el, i) => r.items[i] && attachHover(el, isGh() ? 'github' : 'workshop', r.items[i]));
   let pages = WS.total ? Math.ceil(WS.total / Number($('#wsPer').value)) : null;
   if (pages && isGh()) pages = Math.min(pages, Math.ceil(1000 / Number($('#wsPer').value))); // GitHub only serves the first 1000 search results
   $('#wsPage').textContent = `Page ${page}` + (pages ? ` of ${pages}` : '') + (WS.total ? ` (${WS.total.toLocaleString()} results)` : '');

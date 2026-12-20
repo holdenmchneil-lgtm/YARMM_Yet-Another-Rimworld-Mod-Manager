@@ -144,7 +144,8 @@ handle('lists:import', async () => {
 });
 
 // ---------- workshop ----------
-handle('workshop:meta', () => ({ sorts: workshop.SORTS, periods: workshop.PERIODS, versions: workshop.VERSIONS, types: workshop.TYPES }));
+handle('workshop:meta', () => ({ sorts: workshop.SORTS, collectionSorts: workshop.COLLECTION_SORTS, periods: workshop.PERIODS, versions: workshop.VERSIONS, types: workshop.TYPES, dlcs: workshop.DLCS }));
+handle('workshop:preview', (id) => workshop.preview(id));
 handle('workshop:search', (opts) => workshop.search(opts));
 handle('workshop:collection', (input) => workshop.collection(input));
 handle('workshop:details', (id) => workshop.details(id));

@@ -5,18 +5,27 @@ const APPID = '294100';
 const UA = 'Mozilla/5.0 (rimworld-modmgr)';
 
 const SORTS = {
-  trend: 'Trending',
+  trend: 'Most popular',
+  toprated: 'Top rated (all time)',
   mostrecent: 'Most recent',
   lastupdated: 'Recently updated',
   totaluniquesubscribers: 'Most subscribed',
   textsearch: 'Relevance (needs search text)',
 };
+// Collections use Steam's own list: Top rated (all time), Most popular (with a time frame), Most recent, Last updated.
+const COLLECTION_SORTS = {
+  toprated: 'Top rated (all time)',
+  trend: 'Most popular',
+  mostrecent: 'Most recent',
+  lastupdated: 'Last updated',
+};
+const DLCS = ['Royalty', 'Ideology', 'Biotech', 'Anomaly', 'Odyssey'];
 const PERIODS = { 1: 'Today', 7: 'One week', 90: 'Three months', 180: 'Six months', 365: 'One year', '-1': 'All time' };
 const VERSIONS = ['1.7', '1.6', '1.5', '1.4', '1.3', '1.2', '1.1', '1.0'];
 const TYPES = ['Mod', 'Translation', 'Scenario'];
 
 /** Build a Steam Workshop browse URL for RimWorld from the same filters the Steam site offers. */
-function buildUrl({ text = '', sort = 'trend', days = 7, version = '', type = '', section = 'readytouseitems', page = 1 } = {}) {
+function buildUrl({ text = '', sort = 'trend', days = 7, version = '', type = '', excludeDlc = [], section = 'readytouseitems', page = 1 } = {}) {
   const p = new URLSearchParams();
   p.set('appid', APPID);
   if (text) p.set('searchtext', text);
@@ -24,6 +33,8 @@ function buildUrl({ text = '', sort = 'trend', days = 7, version = '', type = ''
   p.set('browsesort', text && sort === 'trend' ? 'textsearch' : sort);
   p.set('section', section === 'collections' ? 'collections' : 'readytouseitems');
   [version, type].filter(Boolean).forEach((tag, i) => p.set(`requiredtags[${i}]`, tag));
+  // "Exclude DLC" hides items tagged as requiring that DLC (Steam's Required DLC tags)
+  (excludeDlc || []).filter((t) => DLCS.includes(t)).forEach((tag, i) => p.set(`excludedtags[${i}]`, tag));
   p.set('p', String(page));
   if (sort === 'trend' && !text) p.set('days', String(days));
   return `https://steamcommunity.com/workshop/browse/?${p.toString()}`;
@@ -272,4 +283,52 @@ async function sizes(ids) {
   return out;
 }
 
-module.exports = { sizes, PER_PAGE_CHOICES, STEAM_PAGE, bbcodeToText, details, collectionDetail, SORTS, PERIODS, VERSIONS, TYPES, buildUrl, parseBrowse, parseCollection, parseInput, search, collection };
+// ---------- hover preview (like the tile on the Steam workshop) ----------
+const previewCache = new Map();
+
+/** Light-weight preview for a hover tile: description, and for collections the contained items and linked collections. */
+async function preview(id) {
+  id = String(id);
+  if (previewCache.has(id)) return previewCache.get(id);
+  const [r] = await rawDetails([id]);
+  if (!r || Number(r.result) !== 1) throw new Error('no such item');
+  const base = {
+    id,
+    title: r.title || '',
+    image: r.preview_url || '',
+    description: bbcodeToText(r.description).replace(/\s+/g, ' ').slice(0, 320),
+    tags: (r.tags || []).map((t) => t.tag).slice(0, 8),
+    subscribers: fmtNum(r.lifetime_subscriptions || r.subscriptions),
+    size: fmtSize(r.file_size),
+    updated: fmtDate(r.time_updated),
+  };
+  let out;
+  if (Number(r.file_type) === 2) {
+    let children = [];
+    try {
+      const j = await postForm(`${API}/GetCollectionDetails/v1/`, { collectioncount: '1', 'publishedfileids[0]': id });
+      children = (j.response.collectiondetails[0] || {}).children || [];
+    } catch {
+      /* show what we have */
+    }
+    const items = children.filter((c) => Number(c.filetype) !== 2).map((c) => String(c.publishedfileid));
+    const linked = children.filter((c) => Number(c.filetype) === 2).map((c) => String(c.publishedfileid));
+    const showItems = items.slice(0, 9);
+    const showLinked = linked.slice(0, 6);
+    const thumbs = new Map();
+    try {
+      for (const t of await rawDetails([...showItems, ...showLinked])) thumbs.set(String(t.publishedfileid), { id: String(t.publishedfileid), title: t.title || '', image: t.preview_url || '' });
+    } catch {
+      /* thumbnails are a nicety */
+    }
+    const pick = (list) => list.map((i) => thumbs.get(i) || { id: i, title: i, image: '' });
+    out = { ...base, kind: 'collection', itemCount: items.length, thumbs: pick(showItems), linkedCount: linked.length, linked: pick(showLinked) };
+  } else {
+    out = { ...base, kind: 'workshop' };
+  }
+  previewCache.set(id, out);
+  if (previewCache.size > 200) previewCache.delete(previewCache.keys().next().value);
+  return out;
+}
+
+module.exports = { preview, COLLECTION_SORTS, DLCS, sizes, PER_PAGE_CHOICES, STEAM_PAGE, bbcodeToText, details, collectionDetail, SORTS, PERIODS, VERSIONS, TYPES, buildUrl, parseBrowse, parseCollection, parseInput, search, collection };

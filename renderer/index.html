@@ -71,6 +71,7 @@
       <select id="wsPeriod"></select>
       <select id="wsVersion"></select>
       <select id="wsType"></select>
+      <details id="wsDlc" class="multi"><summary>Exclude DLC</summary><div class="multi-body"></div></details>
       <select id="wsPer" title="Results per page"></select>
       <button id="wsGo" class="primary">Search</button>
     </div>
@@ -104,6 +105,7 @@
         <input id="clText" type="search" placeholder="Search collections">
         <select id="clSort"></select>
         <select id="clPeriod"></select>
+        <details id="clDlc" class="multi"><summary>Exclude DLC</summary><div class="multi-body"></div></details>
         <select id="clPer" title="Results per page"></select>
         <button id="clGo" class="primary">Search</button>
         <span class="spacer"></span>
@@ -135,6 +137,8 @@
     <p class="note">Close RimWorld before pressing Apply. The previous ModsConfig.xml is kept next to it as ModsConfig.xml.bak.</p>
   </section>
 </main>
+
+<div id="hoverTile" hidden></div>
 
 <div id="queuePanel" hidden>
   <div id="queueList"></div>

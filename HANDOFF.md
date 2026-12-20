@@ -1,4 +1,4 @@
-# HANDOFF: RimWorld Mod Manager (milestone 4)
+# HANDOFF: RimWorld Mod Manager (milestone 5)
 
 Single handoff file. If you are a new model/session picking this up, read this file, and replace it (do not add a second one) at the next milestone. Repo: private, `holdenmchneil-lgtm/rimworld-modmgr`, branch `master`. Local path: `E:\Games\Rimworld\modmanager\rimworld-modmgr`.
 
@@ -13,7 +13,12 @@ Windows desktop app (Electron) to download, enable/disable and order RimWorld mo
 - Detail views share one shape `{kind, id, title, image, author, url, meta[[k,v]], description, tags, items?, links?}` rendered by `renderDetail` in `renderer.js`. Kinds: `workshop`, `collection`, `github`, `local`, `list`.
 - Setup note for the user: Node v26 broke Electron's install script, so the binary was placed by hand (zip from GitHub releases into `node_modules/electron/dist` + `path.txt`). Node 22/24 LTS avoids this.
 
-## Milestone 4 (this one): page sizes, disk-space check, staging
+## Milestone 5 (this one): DLC exclude, Steam-style collection sorts, hover preview
+- **Exclude DLC** multi-select (`#wsDlc`, `#clDlc`; Royalty, Ideology, Biotech, Anomaly, Odyssey) on Browse mods (Workshop only, hidden for GitHub) and Workshop collections. Sent as Steam `excludedtags[i]` in `workshop.buildUrl`. **Unverified live**: the tag names come from the Required DLC list on the RimWorld workshop page and `excludedtags` is the parameter I believe Steam uses. If ticking a box changes nothing or empties the list, check the real filter form's parameter names.
+- **Collection sorts** (`workshop.COLLECTION_SORTS`): Top rated (all time) = `browsesort=toprated`, Most popular = `trend` with the time-frame select (`days`), Most recent, Last updated. Browse mods also gained "Top rated (all time)" and "Most popular" is the new label for `trend`. `toprated` is the sort value I believe Steam uses (unverified).
+- **Hover preview tile** (`#hoverTile`, `attachHover`/`showHover`/`renderHover` in renderer.js): 350 ms dwell, then `workshop:preview` -> `workshop.preview(id)` (cached, max 200). Collections show description, "Contains N items" with up to 9 thumbnails and a "+N" tile, and "Has N linked collections" (children with `filetype` 2) with thumbnails. Mods show description, subscribers/size/updated and tags. GitHub cards use data already on the card. Costs about 3 Steam API calls per new collection hover, none when cached.
+
+## Milestone 4: page sizes, disk-space check, staging
 - **Per-page choice 10/20/50/100** on Browse mods and Workshop collections (`#wsPer`, `#clPer`, remembered in localStorage, default 20). Steam always serves 30 per page and its page-size parameter is undocumented, so `workshop.search` builds any size from Steam's 30-item pages (sequential requests, 5-minute in-memory page cache). GitHub uses its native `per_page` (max 100; only the first 1000 results exist).
 - **Disk space** shown for collections and saved lists in the detail dialog, in the "Download all" button (confirm if short) and in the "Load list" confirm: `space:forIds` (main.js) sums Workshop `file_size` for items not yet installed, reads free bytes with `fs.statfsSync` for the game drive and the staging drive, and `src/core/space.js` `spaceVerdict` decides (10% margin; same-drive staging adds the largest item). Sizes are approximate; requirements discovered later are not counted.
 - **Staging**: SteamCMD now stages in `<parent of game folder>\_modmgr_staging` (same drive as the game; falls back to app data if not writable). `installFromContent` moves the finished mod into `Mods` (rename; copy+delete across drives) so no second copy is left. After each batch `afterBatch` deletes SteamCMD's `appworkshop_294100.acf` so it does not believe moved items are still staged. **Unverified against real SteamCMD**: if re-downloading an already-downloaded mod reports success but installs nothing, look here first.
@@ -59,7 +64,7 @@ src/core/deps.js        findMissingDeps, KNOWN_WORKSHOP
 src/core/workshop.js    browse URL builder + parsers, Steam API details/collection, bbcodeToText
 src/core/sources.js     cross-source link detection, GitHub search/detail/install
 src/core/space.js       spaceVerdict
-test/core.test.js       34 node:test tests (`npm test`)
+test/core.test.js       37 node:test tests (`npm test`)
 ```
 
 ## Next steps

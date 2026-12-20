@@ -547,3 +547,61 @@ test('queue runs the afterBatch cleanup hook once per workshop batch', async () 
   await runQueue(q, [{ kind: 'workshop', id: '1' }, { kind: 'workshop', id: '2' }]);
   assert.equal(cleaned, 1);
 });
+
+// ---------- DLC exclude, collection sorts, hover preview ----------
+test('exclude-DLC filter becomes excludedtags; unknown names are ignored; works for collections too', () => {
+  const u = new URL(workshop.buildUrl({ excludeDlc: ['Royalty', 'Odyssey', 'NotADlc'], version: '1.6' }));
+  assert.equal(u.searchParams.get('excludedtags[0]'), 'Royalty');
+  assert.equal(u.searchParams.get('excludedtags[1]'), 'Odyssey');
+  assert.equal(u.searchParams.get('excludedtags[2]'), null);
+  assert.equal(u.searchParams.get('requiredtags[0]'), '1.6'); // required and excluded tags are independent
+  const c = new URL(workshop.buildUrl({ section: 'collections', excludeDlc: ['Biotech'] }));
+  assert.equal(c.searchParams.get('section'), 'collections');
+  assert.equal(c.searchParams.get('excludedtags[0]'), 'Biotech');
+  assert.equal(new URL(workshop.buildUrl({})).searchParams.get('excludedtags[0]'), null);
+});
+
+test('collection sort orders match the Steam list, and top rated / popular map to the right URL params', () => {
+  assert.deepEqual(Object.keys(workshop.COLLECTION_SORTS), ['toprated', 'trend', 'mostrecent', 'lastupdated']);
+  assert.deepEqual(workshop.DLCS, ['Royalty', 'Ideology', 'Biotech', 'Anomaly', 'Odyssey']);
+  const top = new URL(workshop.buildUrl({ section: 'collections', sort: 'toprated' }));
+  assert.equal(top.searchParams.get('browsesort'), 'toprated');
+  assert.equal(top.searchParams.get('days'), null); // a time frame only applies to "most popular"
+  const pop = new URL(workshop.buildUrl({ section: 'collections', sort: 'trend', days: 90 }));
+  assert.equal(pop.searchParams.get('browsesort'), 'trend');
+  assert.equal(pop.searchParams.get('days'), '90');
+  assert.equal(new URL(workshop.buildUrl({ sort: 'lastupdated' })).searchParams.get('browsesort'), 'lastupdated');
+});
+
+test('hover preview: collection shows item thumbnails, +N overflow count and linked collections; result is cached', async () => {
+  const realFetch = global.fetch;
+  let apiCalls = 0;
+  const kids = Array.from({ length: 12 }, (_, i) => ({ publishedfileid: String(100 + i), filetype: 0 }));
+  const linked = [{ publishedfileid: '900', filetype: 2 }, { publishedfileid: '901', filetype: 2 }];
+  global.fetch = async (url, opts = {}) => {
+    apiCalls++;
+    const body = String(opts.body || '');
+    const json = (o) => ({ ok: true, status: 200, json: async () => o });
+    if (String(url).includes('GetCollectionDetails')) return json({ response: { collectiondetails: [{ children: [...kids, ...linked] }] } });
+    const ids = [...body.matchAll(/publishedfileids%5B\d+%5D=(\d+)/g)].map((m) => m[1]);
+    return json({ response: { publishedfiledetails: ids.map((id) => ({ publishedfileid: id, result: 1, title: 'T' + id, preview_url: 'https://img/' + id, description: '[b]Big[/b] pack\nof mods', file_type: id === '77' ? 2 : 0, lifetime_subscriptions: 5 })) } });
+  };
+  try {
+    const p = await workshop.preview('77');
+    assert.equal(p.kind, 'collection');
+    assert.equal(p.itemCount, 12);
+    assert.equal(p.thumbs.length, 9); // first nine shown, the rest becomes "+3"
+    assert.equal(p.thumbs[0].image, 'https://img/100');
+    assert.equal(p.linkedCount, 2);
+    assert.deepEqual(p.linked.map((l) => l.id), ['900', '901']);
+    assert.equal(p.description, 'Big pack of mods');
+    const before = apiCalls;
+    await workshop.preview('77');
+    assert.equal(apiCalls, before); // hovering the same card again costs nothing
+    const mod = await workshop.preview('5');
+    assert.equal(mod.kind, 'workshop');
+    assert.equal(mod.subscribers, '5');
+  } finally {
+    global.fetch = realFetch;
+  }
+});
