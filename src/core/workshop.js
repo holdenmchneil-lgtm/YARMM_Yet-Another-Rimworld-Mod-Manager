@@ -106,9 +106,39 @@ async function get(url) {
   return res.text();
 }
 
+// Steam serves 30 results per page and its page-size parameter is not documented, so any page size
+// (10/20/50/100) is built from Steam's own 30-item pages. Pages are cached for a few minutes so flipping
+// between 10-item pages does not re-download the same 30 results.
+const STEAM_PAGE = 30;
+const PER_PAGE_CHOICES = [10, 20, 50, 100];
+const pageCache = new Map();
+
+async function fetchSteamPage(opts, stPage) {
+  const url = buildUrl({ ...opts, page: stPage });
+  const hit = pageCache.get(url);
+  if (hit && Date.now() - hit.t < 5 * 60 * 1000) return hit.data;
+  const data = parseBrowse(await get(url), stPage);
+  pageCache.set(url, { t: Date.now(), data });
+  if (pageCache.size > 80) pageCache.delete(pageCache.keys().next().value);
+  return data;
+}
+
 async function search(opts) {
+  const perPage = PER_PAGE_CHOICES.includes(Number(opts.perPage)) ? Number(opts.perPage) : STEAM_PAGE;
   const page = Math.max(1, Number(opts.page) || 1);
-  return parseBrowse(await get(buildUrl({ ...opts, page })), page);
+  const start = (page - 1) * perPage;
+  const first = Math.floor(start / STEAM_PAGE) + 1;
+  const last = Math.floor((start + perPage - 1) / STEAM_PAGE) + 1;
+  let items = [];
+  let total = null;
+  for (let p = first; p <= last; p++) {
+    const r = await fetchSteamPage(opts, p); // one at a time, on purpose: be gentle with Steam
+    if (r.total != null) total = r.total;
+    items = items.concat(r.items);
+    if (r.items.length < STEAM_PAGE) break;
+  }
+  const offset = start - (first - 1) * STEAM_PAGE;
+  return { items: items.slice(offset, offset + perPage), total, page, perPage };
 }
 
 async function collection(urlOrId) {
@@ -229,4 +259,17 @@ async function collectionDetail(input) {
   return { ...head, kind: 'collection', items, meta: [...head.meta.filter(([k]) => k !== 'Size'), ['Items', String(items.length)]] };
 }
 
-module.exports = { bbcodeToText, details, collectionDetail, SORTS, PERIODS, VERSIONS, TYPES, buildUrl, parseBrowse, parseCollection, parseInput, search, collection };
+/** Map of workshopId -> download size in bytes (0 / missing = unknown). */
+async function sizes(ids) {
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += 50) {
+    try {
+      for (const r of await rawDetails(ids.slice(i, i + 50))) if (Number(r.result) === 1) out.set(String(r.publishedfileid), Number(r.file_size) || 0);
+    } catch {
+      /* unknown sizes are reported as such */
+    }
+  }
+  return out;
+}
+
+module.exports = { sizes, PER_PAGE_CHOICES, STEAM_PAGE, bbcodeToText, details, collectionDetail, SORTS, PERIODS, VERSIONS, TYPES, buildUrl, parseBrowse, parseCollection, parseInput, search, collection };

@@ -95,3 +95,7 @@ header #status { margin-left:0; }
 .q-warn { color:var(--warn); font-size:12px; padding:4px 0; }
 .q-row button { padding:1px 8px; }
 h2.gap { margin-top:22px; }
+
+.space { margin:10px 0; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font-size:13px; }
+.space.ok { color:var(--ok); }
+.space.flag-error { border-color:var(--err); }

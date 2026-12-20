@@ -8,6 +8,7 @@ const paths = require('./src/core/paths');
 const { scanMods, indexById, validate, parseAbout } = require('./src/core/mods');
 const { findMissingDeps } = require('./src/core/deps');
 const { DownloadQueue } = require('./src/core/queue');
+const { spaceVerdict } = require('./src/core/space');
 const { readConfig, writeConfig } = require('./src/core/modsconfig');
 const { sortMods } = require('./src/core/sort');
 const { createStore, planList, fillPackageIds } = require('./src/core/modlists');
@@ -151,7 +152,35 @@ handle('workshop:collectionDetail', (input) => workshop.collectionDetail(input))
 handle('workshop:parseIds', (input) => workshop.parseInput(input));
 
 // ---------- download queue ----------
-const contentDir = () => path.join(app.getPath('userData'), 'steamcmd-content');
+/**
+ * Where SteamCMD stages downloads. Next to the game folder (same drive, so finished mods are moved into Mods
+ * instantly and no C: drive space is used). Falls back to the app data folder if that location is not writable.
+ */
+function contentDir() {
+  const s = loadSettings();
+  if (paths.isGameDir(s.gameDir)) {
+    const cand = path.join(path.dirname(s.gameDir), '_modmgr_staging');
+    try {
+      fs.mkdirSync(cand, { recursive: true });
+      const probe = path.join(cand, '.write-test');
+      fs.writeFileSync(probe, 'x');
+      fs.rmSync(probe);
+      return cand;
+    } catch {
+      /* fall through */
+    }
+  }
+  return path.join(app.getPath('userData'), 'steamcmd-content');
+}
+const freeBytes = (p) => {
+  try {
+    const s = fs.statfsSync(p);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch {
+    return null;
+  }
+};
+const driveRoot = (p) => path.parse(path.resolve(p)).root;
 
 /** What is already installed, so missing requirements can be worked out after each install. */
 function installedSets() {
@@ -175,6 +204,8 @@ const queue = new DownloadQueue({
       },
     });
   },
+  // SteamCMD remembers what it "already installed" in an .acf file; we move finished mods out of staging, so forget it.
+  afterBatch: () => fs.rmSync(path.join(contentDir(), 'steamapps', 'workshop', 'appworkshop_294100.acf'), { force: true }),
   installWorkshop: async (id) => steam.installFromContent(contentDir(), ctx().modsDir, id),
   installGithub: async (fullName) => sources.installGithub(fullName, ctx().modsDir, loadSettings().githubToken || ''),
   inspect: (folder) => {
@@ -196,6 +227,28 @@ handle('dl:enqueue', (entries) => {
   return queue.add(entries.map((e) => ({ kind: e.kind === 'github' ? 'github' : 'workshop', id: String(e.id), title: e.title, dep: false })));
 });
 handle('dl:snapshot', () => queue.snapshot());
+handle('space:forIds', async (ids) => {
+  const c = ctx();
+  const inst = installedSets();
+  const todo = ids.map(String).filter((id) => !inst.ws.has(id));
+  const sizes = todo.length ? await workshop.sizes(todo) : new Map();
+  let required = 0;
+  let largest = 0;
+  let unknown = 0;
+  for (const id of todo) {
+    const s = sizes.get(id) || 0;
+    if (!s) unknown++;
+    required += s;
+    largest = Math.max(largest, s);
+  }
+  const stage = contentDir();
+  const free = freeBytes(c.gameDir);
+  const freeStaging = freeBytes(stage);
+  const gameDrive = driveRoot(c.gameDir);
+  const stagingDrive = driveRoot(stage);
+  const sameDrive = gameDrive.toLowerCase() === stagingDrive.toLowerCase();
+  return { count: todo.length, skipped: ids.length - todo.length, required, largest, unknown, free, freeStaging, sameDrive, gameDrive, stagingDrive, ...spaceVerdict({ required, largest, free, freeStaging, sameDrive }) };
+});
 handle('dl:cancel', (key) => queue.cancel(key));
 handle('dl:clearFinished', (opts) => queue.clearFinished(opts || {}));
 

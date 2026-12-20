@@ -192,6 +192,11 @@ class DownloadQueue extends EventEmitter {
     }
     await chain;
     for (const it of batch) fail(it.id, 'no result from SteamCMD');
+    try {
+      if (this.h.afterBatch) this.h.afterBatch();
+    } catch {
+      /* cleanup is best effort */
+    }
     this.inBatch = new Set();
     this._notify();
   }

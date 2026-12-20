@@ -109,7 +109,12 @@ function installFromContent(contentDir, modsDir, id) {
   const dest = path.join(modsDir, id);
   fs.mkdirSync(modsDir, { recursive: true });
   fs.rmSync(dest, { recursive: true, force: true });
-  fs.cpSync(src, dest, { recursive: true });
+  try {
+    fs.renameSync(src, dest); // same drive: instant, and no second copy is left behind
+  } catch {
+    fs.cpSync(src, dest, { recursive: true }); // different drive (or file locked): copy, then remove the staged copy
+    fs.rmSync(src, { recursive: true, force: true });
+  }
   const idFile = path.join(dest, 'About', 'PublishedFileId.txt');
   if (!fs.existsSync(idFile) && fs.existsSync(path.join(dest, 'About'))) fs.writeFileSync(idFile, id);
   return dest;

@@ -19,7 +19,45 @@ function h(tag, props = {}, ...kids) {
 const S = { mods: [], byId: new Map(), active: [], issues: [], gameVersion: '', dirty: false, loaded: false, found: {} };
 const WS = { page: 1, total: null, meta: null, gh: null };
 const CL = { page: 1, total: null };
-const PAGE_SIZE = 30;
+const PER_CHOICES = [10, 20, 50, 100];
+const getPer = () => {
+  try {
+    const v = Number(localStorage.getItem('perPage'));
+    return PER_CHOICES.includes(v) ? v : 20;
+  } catch {
+    return 20;
+  }
+};
+const setPer = (v) => {
+  try {
+    localStorage.setItem('perPage', String(v));
+  } catch {
+    /* remembering the choice is a nicety */
+  }
+};
+const fillPer = (sel) => sel.replaceChildren(...PER_CHOICES.map((n) => h('option', { value: String(n), selected: n === getPer() }, `${n} per page`)));
+const fmtBytes = (b) => (b == null ? 'unknown' : b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB');
+function spaceText(sp) {
+  let t = `Needs about ${fmtBytes(sp.required)} for ${sp.count} new mod${sp.count === 1 ? '' : 's'}`;
+  if (sp.unknown) t += ` (${sp.unknown} with unknown size)`;
+  if (sp.skipped) t += `, ${sp.skipped} already installed`;
+  t += `. Free on ${sp.gameDrive}: ${fmtBytes(sp.free)}`;
+  if (!sp.sameDrive) t += `; download area ${sp.stagingDrive}: ${fmtBytes(sp.freeStaging)} free`;
+  t += '. Mods these require are not counted.';
+  if (!sp.ok) t += ` NOT ENOUGH SPACE: short by about ${fmtBytes(sp.shortBy)}.`;
+  return t;
+}
+const fillSpace = async (ids) => {
+  const box = $('#spaceBox');
+  try {
+    const sp = await call('space:forIds', ids);
+    if (!box) return;
+    box.textContent = spaceText(sp);
+    box.className = 'space ' + (sp.ok ? 'ok' : 'flag-error');
+  } catch (e) {
+    if (box) box.textContent = 'Could not check disk space: ' + e.message;
+  }
+};
 const LINK_LABEL = { workshop: 'Steam', github: 'GitHub', forums: 'Forums', nexus: 'Nexus' };
 
 // ---------- helpers ----------
@@ -116,7 +154,12 @@ function renderDetail(d) {
         await call('lists:fromCollection', name, d.items);
         toast(`Saved modlist "${name}" (${d.items.length} mods)`);
       }) }, 'Save as modlist'),
-      h('button', { onclick: () => { startDownload(d.items.map((i) => ({ id: i.id, title: i.title }))); toast(`Queued ${ids.length} mods`); } }, `Download all (${ids.length})`)
+      h('button', { onclick: guard(async () => {
+        const sp = await call('space:forIds', ids);
+        if (!sp.ok && !confirm(spaceText(sp) + '\n\nStart the download anyway?')) return;
+        startDownload(d.items.map((i) => ({ id: i.id, title: i.title })));
+        toast(`Queued ${ids.length} mods`);
+      }) }, `Download all (${ids.length})`)
     );
   }
   if (d.kind === 'github') actions.push(dlButton('github', d.id, d.title, true));
@@ -129,12 +172,14 @@ function renderDetail(d) {
   if (d.kind === 'local') for (const [k, u] of Object.entries(d.links || {})) actions.push(h('button', { onclick: () => openLink(u) }, `Open on ${LINK_LABEL[k]}`));
   if (d.url) actions.push(h('button', { onclick: () => openLink(d.url) }, d.kind === 'github' ? 'Open on GitHub' : 'Open on Steam'));
 
+  const spaceIds = d.kind === 'collection' ? d.items.map((i) => i.id) : d.kind === 'list' ? d.items.filter((i) => i.id && i.status === 'missing').map((i) => i.id) : [];
   $('#detailBody').replaceChildren(
     h('div', { class: 'd-head' },
       d.image && h('img', { src: d.image, alt: '' }),
       h('div', {}, h('h3', {}, d.title), d.author && h('div', { class: 'by' }, 'by ' + d.author),
         d.tags && d.tags.length ? h('div', { class: 'tagrow' }, d.tags.map((t) => h('span', { class: 'badge' }, t))) : null)),
     d.meta && d.meta.length ? h('dl', { class: 'meta' }, d.meta.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
+    spaceIds.length ? h('div', { class: 'space', id: 'spaceBox' }, 'Checking disk space...') : null,
     h('div', { class: 'd-actions' }, actions),
     d.items && d.items.length
       ? h('div', {}, h('h2', {}, `Contents (${d.items.length})`),
@@ -145,6 +190,7 @@ function renderDetail(d) {
       : null,
     d.description ? h('pre', { class: 'desc' }, d.description) : null
   );
+  if (spaceIds.length) fillSpace(spaceIds);
 }
 
 const copyLinks = guard(async (name) => {
@@ -401,7 +447,15 @@ const applyList = guard(async (name) => {
   let plan = await call('lists:plan', name);
   if (plan.missing.length) {
     const dl = plan.missing.filter((m) => m.workshopId).map((m) => m.workshopId);
-    const msg = `${plan.missing.length} mod(s) in "${name}" are not installed (${dl.length} have Workshop ids).` + (dl.length ? `\n\nDownload those ${dl.length} now?` : '');
+    let spaceMsg = '';
+    if (dl.length) {
+      try {
+        spaceMsg = '\n\n' + spaceText(await call('space:forIds', dl));
+      } catch {
+        /* the size check is advisory */
+      }
+    }
+    const msg = `${plan.missing.length} mod(s) in "${name}" are not installed (${dl.length} have Workshop ids).` + spaceMsg + (dl.length ? `\n\nDownload those ${dl.length} now?` : '');
     if (dl.length && confirm(msg)) {
       await startDownload(plan.missing.filter((m) => m.workshopId).map((m) => ({ id: m.workshopId, title: m.name })));
       plan = await call('lists:plan', name);
@@ -438,6 +492,7 @@ const initCollections = guard(async () => {
   if (clReady) return;
   clReady = true;
   $('#clSort').replaceChildren(...Object.entries(WS.meta.sorts).map(([k, v]) => h('option', { value: k }, v)));
+  fillPer($('#clPer'));
   $('#clPeriod').replaceChildren(...Object.entries(WS.meta.periods).map(([k, v]) => h('option', { value: k, selected: k === '7' }, v)));
   syncClPeriod();
   await doCollections(1);
@@ -448,7 +503,7 @@ function syncClPeriod() {
 const doCollections = guard(async (page) => {
   CL.page = page;
   $('#clGrid').replaceChildren(h('p', {}, 'Loading...'));
-  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, page });
+  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, perPage: Number($('#clPer').value), page });
   CL.total = r.total;
   $('#clGrid').replaceChildren(
     ...(r.items.length
@@ -462,7 +517,7 @@ const doCollections = guard(async (page) => {
         )
       : [h('p', {}, 'No results.')])
   );
-  const pages = CL.total ? Math.ceil(CL.total / PAGE_SIZE) : null;
+  const pages = CL.total ? Math.ceil(CL.total / Number($('#clPer').value)) : null;
   $('#clPage').textContent = `Page ${page}` + (pages ? ` of ${pages}` : '') + (CL.total ? ` (${CL.total.toLocaleString()} results)` : '');
   $('#clPrev').disabled = page <= 1;
   $('#clNext').disabled = r.items.length === 0 || (pages ? page >= pages : false);
@@ -472,6 +527,7 @@ $('#clText').addEventListener('keydown', (e) => e.key === 'Enter' && doCollectio
 $('#clText').addEventListener('input', syncClPeriod);
 $('#clSort').addEventListener('change', () => { syncClPeriod(); doCollections(1); });
 $('#clPeriod').addEventListener('change', () => doCollections(1));
+$('#clPer').addEventListener('change', () => { setPer(Number($('#clPer').value)); if ($('#wsPer').options.length) $('#wsPer').value = $('#clPer').value; doCollections(1); });
 $('#clPrev').addEventListener('click', () => doCollections(CL.page - 1));
 $('#clNext').addEventListener('click', () => doCollections(CL.page + 1));
 $('#clOpen').addEventListener('click', () => {
@@ -487,6 +543,7 @@ const initBrowse = guard(async () => {
   if (browseReady) return;
   browseReady = true;
   fillSorts();
+  fillPer($('#wsPer'));
   $('#wsPeriod').replaceChildren(...Object.entries(WS.meta.periods).map(([k, v]) => h('option', { value: k, selected: k === '7' }, v)));
   $('#wsVersion').replaceChildren(h('option', { value: '' }, 'Any game version'), ...WS.meta.versions.map((v) => h('option', { value: v }, v)));
   $('#wsType').replaceChildren(h('option', { value: '' }, 'Any type'), ...WS.meta.types.map((v) => h('option', { value: v }, v)));
@@ -507,8 +564,8 @@ const doSearch = guard(async (page) => {
   $('#wsGrid').replaceChildren(h('p', {}, 'Loading...'));
   const text = $('#wsText').value.trim();
   const r = isGh()
-    ? await call('github:search', { text, sort: $('#wsSort').value, page })
-    : await call('workshop:search', { text, sort: $('#wsSort').value, days: $('#wsPeriod').value, version: $('#wsVersion').value, type: $('#wsType').value, page });
+    ? await call('github:search', { text, sort: $('#wsSort').value, perPage: Number($('#wsPer').value), page })
+    : await call('workshop:search', { text, sort: $('#wsSort').value, days: $('#wsPeriod').value, version: $('#wsVersion').value, type: $('#wsType').value, perPage: Number($('#wsPer').value), page });
   WS.total = r.total;
   const installed = installedWorkshopIds();
   const open = (it) => openDetail(isGh() ? 'github' : 'workshop', it.id);
@@ -527,7 +584,8 @@ const doSearch = guard(async (page) => {
         )
       : [h('p', {}, 'No results.')])
   );
-  const pages = WS.total ? Math.ceil(WS.total / PAGE_SIZE) : null;
+  let pages = WS.total ? Math.ceil(WS.total / Number($('#wsPer').value)) : null;
+  if (pages && isGh()) pages = Math.min(pages, Math.ceil(1000 / Number($('#wsPer').value))); // GitHub only serves the first 1000 search results
   $('#wsPage').textContent = `Page ${page}` + (pages ? ` of ${pages}` : '') + (WS.total ? ` (${WS.total.toLocaleString()} results)` : '');
   $('#wsPrev').disabled = page <= 1;
   $('#wsNext').disabled = r.items.length === 0 || (pages ? page >= pages : false);
@@ -540,6 +598,7 @@ $('#wsSort').addEventListener('change', () => { syncPeriod(); doSearch(1); });
 $('#wsPeriod').addEventListener('change', () => doSearch(1));
 $('#wsVersion').addEventListener('change', () => doSearch(1));
 $('#wsType').addEventListener('change', () => doSearch(1));
+$('#wsPer').addEventListener('change', () => { setPer(Number($('#wsPer').value)); if ($('#clPer').options.length) $('#clPer').value = $('#wsPer').value; doSearch(1); });
 $('#wsPrev').addEventListener('click', () => doSearch(WS.page - 1));
 $('#wsNext').addEventListener('click', () => doSearch(WS.page + 1));
 $('#wsDownloadIds').addEventListener(

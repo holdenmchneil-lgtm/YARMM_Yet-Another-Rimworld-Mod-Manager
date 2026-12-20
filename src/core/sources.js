@@ -58,9 +58,10 @@ async function gh(url, token, accept = 'application/vnd.github+json') {
 
 const GH_SORTS = { stars: 'Most stars', updated: 'Recently updated' };
 
-async function searchGithub({ text = '', sort = 'stars', page = 1, token = '' } = {}) {
+async function searchGithub({ text = '', sort = 'stars', page = 1, perPage = 30, token = '' } = {}) {
+  const per = [10, 20, 50, 100].includes(Number(perPage)) ? Number(perPage) : 30;
   const q = text.trim() ? `${text.trim()} rimworld in:name,description,readme fork:false` : 'topic:rimworld-mod fork:false';
-  const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=${sort === 'updated' ? 'updated' : 'stars'}&order=desc&per_page=30&page=${page}`;
+  const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=${sort === 'updated' ? 'updated' : 'stars'}&order=desc&per_page=${per}&page=${page}`;
   const j = await (await gh(url, token)).json();
   return {
     total: j.total_count,

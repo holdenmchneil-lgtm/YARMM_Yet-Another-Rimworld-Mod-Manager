@@ -451,3 +451,99 @@ test('steamcmd event parsing', () => {
   assert.deepEqual(parseEvent('Update state (0x61) downloading, progress: 45.50 (10 / 20)'), { type: 'percent', percent: 45.5 });
   assert.equal(parseEvent('Loading Steam API...OK'), null);
 });
+
+// ---------- page sizes, disk space, staging ----------
+const { spaceVerdict } = require('../src/core/space');
+const { installFromContent } = require('../src/core/steamcmd');
+
+function steamPageHtml(stPage, total = 95) {
+  const first = (stPage - 1) * 30 + 1;
+  const n = Math.max(0, Math.min(30, total - first + 1));
+  const tiles = Array.from({ length: n }, (_, i) => `<div class="workshopItem"><a class="ugc" data-publishedfileid="${first + i}"><img class="workshopItemPreviewImage" src="i"></a><div class="workshopItemTitle">M${first + i}</div></div>`).join('');
+  return `<div class="workshopBrowsePagingInfo">${total} entries matching filters</div>${tiles}`;
+}
+
+test('any page size is built from Steam 30-item pages, cached, and handles the last page', async () => {
+  const realFetch = global.fetch;
+  const calls = [];
+  global.fetch = async (url) => {
+    calls.push(String(url));
+    const p = Number(new URL(String(url)).searchParams.get('p'));
+    return { ok: true, status: 200, text: async () => steamPageHtml(p) };
+  };
+  try {
+    const a = await workshop.search({ text: 'cachetest', perPage: 50, page: 2 }); // items 51..100, only 95 exist
+    assert.equal(a.items[0].id, '51');
+    assert.equal(a.items.length, 45);
+    assert.equal(a.items.at(-1).id, '95');
+    assert.equal(a.total, 95);
+    assert.equal(a.perPage, 50);
+    assert.equal(calls.length, 3); // Steam pages 2, 3, 4 (4 is partial)
+    const b = await workshop.search({ text: 'cachetest', perPage: 10, page: 3 }); // items 21..30, all on Steam page 1
+    assert.deepEqual(b.items.map((i) => i.id), ['21', '22', '23', '24', '25', '26', '27', '28', '29', '30']);
+    assert.equal(calls.length, 4); // one new fetch (Steam page 1); page 2 etc. came from the cache
+    const c = await workshop.search({ text: 'cachetest', perPage: 100, page: 1 });
+    assert.equal(c.items.length, 95);
+    assert.equal(calls.length, 4); // everything already cached
+    const d = await workshop.search({ text: 'cachetest', perPage: 7, page: 1 }); // invalid size falls back to Steam's 30
+    assert.equal(d.items.length, 30);
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+test('workshop.sizes returns bytes per id and tolerates API failure', async () => {
+  const realFetch = global.fetch;
+  global.fetch = async (url, opts = {}) => ({ ok: true, status: 200, json: async () => ({ response: { publishedfiledetails: [{ publishedfileid: '1', result: 1, file_size: '1048576' }, { publishedfileid: '2', result: 1, file_size: '0' }] } }) });
+  try {
+    const m = await workshop.sizes(['1', '2']);
+    assert.equal(m.get('1'), 1048576);
+    assert.equal(m.get('2'), 0);
+  } finally {
+    global.fetch = realFetch;
+  }
+  global.fetch = async () => { throw new Error('offline'); };
+  try {
+    assert.equal((await workshop.sizes(['1'])).size, 0);
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+test('spaceVerdict: margin, shared drive, and separate staging drive', () => {
+  const GB = 1024 ** 3;
+  assert.equal(spaceVerdict({ required: 10 * GB, largest: 1 * GB, free: 50 * GB, freeStaging: 50 * GB, sameDrive: true }).ok, true);
+  const tight = spaceVerdict({ required: 10 * GB, largest: 1 * GB, free: 11.5 * GB, freeStaging: 11.5 * GB, sameDrive: true }); // 11 + 1 > 11.5
+  assert.equal(tight.ok, false);
+  assert.ok(tight.shortBy > 0.4 * GB);
+  assert.equal(spaceVerdict({ required: 10 * GB, largest: 1 * GB, free: 11.5 * GB, freeStaging: 5 * GB, sameDrive: false }).ok, true); // staging elsewhere: only 11 GB needed on game drive
+  const stage = spaceVerdict({ required: 10 * GB, largest: 3 * GB, free: 100 * GB, freeStaging: 4 * GB, sameDrive: false });
+  assert.equal(stage.ok, false);
+  assert.equal(stage.where, 'staging');
+  assert.equal(spaceVerdict({ required: 5 * GB, free: null }).ok, true); // unknown free space does not block
+});
+
+test('installFromContent moves the staged mod (no leftover copy) and records the workshop id', () => {
+  const d = tmp();
+  const staged = path.join(d, 'stage', 'steamapps', 'workshop', 'content', '294100', '4242', 'About');
+  fs.mkdirSync(staged, { recursive: true });
+  fs.writeFileSync(path.join(staged, 'About.xml'), about({ id: 'moved.mod' }));
+  fs.mkdirSync(path.join(d, 'Mods', '4242'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'Mods', '4242', 'old.txt'), 'old version');
+  const dest = installFromContent(path.join(d, 'stage'), path.join(d, 'Mods'), '4242');
+  assert.ok(fs.existsSync(path.join(dest, 'About', 'About.xml')));
+  assert.ok(!fs.existsSync(path.join(d, 'stage', 'steamapps', 'workshop', 'content', '294100', '4242')));
+  assert.ok(!fs.existsSync(path.join(dest, 'old.txt'))); // replaced, not merged
+  assert.equal(fs.readFileSync(path.join(dest, 'About', 'PublishedFileId.txt'), 'utf8'), '4242');
+});
+
+test('queue runs the afterBatch cleanup hook once per workshop batch', async () => {
+  let cleaned = 0;
+  const q = new DownloadQueue({
+    downloadWorkshop: async (ids, onEvent) => (ids.forEach((id) => onEvent({ type: 'ok', id })), { ok: ids, failed: [] }),
+    installWorkshop: async (id) => 'f' + id,
+    afterBatch: () => { cleaned++; },
+  });
+  await runQueue(q, [{ kind: 'workshop', id: '1' }, { kind: 'workshop', id: '2' }]);
+  assert.equal(cleaned, 1);
+});
