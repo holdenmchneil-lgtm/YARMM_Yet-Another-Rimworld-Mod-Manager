@@ -1,7 +1,5 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
-// Keep settings and modlists where earlier versions put them, whatever the app is called
-app.setPath('userData', require('path').join(app.getPath('appData'), 'rimworld-modmgr'));
 const fs = require('fs');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -170,7 +168,7 @@ handle('workshop:parseIds', (input) => workshop.parseInput(input));
 function contentDir() {
   const s = loadSettings();
   if (paths.isGameDir(s.gameDir)) {
-    const cand = path.join(path.dirname(s.gameDir), '_modmgr_staging');
+    const cand = path.join(path.dirname(s.gameDir), '_yarmm_staging');
     try {
       fs.mkdirSync(cand, { recursive: true });
       const probe = path.join(cand, '.write-test');

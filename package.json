@@ -1,6 +1,6 @@
 {
-  "name": "rimworld-modmgr",
-  "version": "0.2.0",
+  "name": "yarmm",
+  "version": "0.2.1",
   "description": "YARMM - Yet Another Rimworld Mod Manager (GOG-friendly): Workshop search/download via SteamCMD, enable/disable mods, modlists",
   "main": "main.js",
   "scripts": {
@@ -20,7 +20,7 @@
   "license": "MIT",
   "productName": "YARMM",
   "author": "holdenmchneil-lgtm",
-  "homepage": "https://github.com/holdenmchneil-lgtm/rimworld-modmgr",
+  "homepage": "https://github.com/holdenmchneil-lgtm/YARMM_Yet-Another-Rimworld-Mod-Manager",
   "build": {
     "appId": "com.holdenmchneil.yarmm",
     "productName": "YARMM",
@@ -48,12 +48,15 @@
             "x64"
           ]
         }
-      ],
-      "artifactName": "YARMM-${version}-${target}.${ext}"
+      ]
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "YARMM-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "YARMM-${version}-portable.${ext}"
     }
   }
 }

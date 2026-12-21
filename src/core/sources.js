@@ -4,7 +4,7 @@ const os = require('os');
 const path = require('path');
 const { importZip } = require('./importer');
 
-const UA = 'rimworld-modmgr';
+const UA = 'YARMM';
 
 // ---------- cross-source detection ----------
 // RimWorld mods usually say where they live in About.xml (<url>) or in the description.

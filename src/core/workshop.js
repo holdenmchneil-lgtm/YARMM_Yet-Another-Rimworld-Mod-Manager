@@ -2,7 +2,7 @@
 const cheerio = require('cheerio');
 
 const APPID = '294100';
-const UA = 'Mozilla/5.0 (rimworld-modmgr)';
+const UA = 'Mozilla/5.0 (YARMM)';
 
 const SORTS = {
   trend: 'Most popular',

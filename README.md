@@ -18,6 +18,6 @@ npm install
 npm run dist
 ```
 
-Produces `dist/YARMM-<version>-portable.exe` (single file, no install) and `dist/YARMM-<version>-nsis.exe` (installer). The executables are unsigned, so Windows SmartScreen shows "unknown publisher": choose More info > Run anyway.
+Produces `dist/YARMM-<version>-portable.exe` (single file, no install) and `dist/YARMM-Setup-<version>.exe` (installer). The executables are unsigned, so Windows SmartScreen shows "unknown publisher": choose More info > Run anyway.
 
 Releases are built automatically by GitHub Actions: push a tag such as `v0.2.0` and `.github/workflows/release.yml` builds both files and attaches them to a GitHub Release.
