@@ -333,6 +333,7 @@ function createWindow() {
     width: 1280,
     height: 820,
     backgroundColor: '#14161a',
+    icon: path.join(__dirname, 'build', 'icon.png'),
     title: 'YARMM - Yet Another Rimworld Mod Manager',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });

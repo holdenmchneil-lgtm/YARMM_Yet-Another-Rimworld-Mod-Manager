@@ -1,6 +1,6 @@
 {
   "name": "yarmm",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "YARMM - Yet Another Rimworld Mod Manager (GOG-friendly): Workshop search/download via SteamCMD, enable/disable mods, modlists",
   "main": "main.js",
   "scripts": {
@@ -32,7 +32,8 @@
       "preload.js",
       "renderer/**/*",
       "src/**/*",
-      "package.json"
+      "package.json",
+      "build/icon.png"
     ],
     "win": {
       "target": [
@@ -48,7 +49,8 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
