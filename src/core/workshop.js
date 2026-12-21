@@ -346,7 +346,7 @@ async function collectionDetail(input) {
     }
   }
   const items = childIds.map((cid) => ({ id: cid, title: titles.get(cid) || cid }));
-  return { ...head, kind: 'collection', items, meta: [...head.meta.filter(([k]) => k !== 'Size'), ['Items', String(items.length)]] };
+  return { ...head, kind: 'collection', items, meta: [...head.meta.filter(([k]) => k !== 'Size' && k !== 'Subscribers'), ['Items', String(items.length)]] };
 }
 
 /** Map of workshopId -> download size in bytes (0 / missing = unknown). */

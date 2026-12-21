@@ -1,5 +1,7 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+// Keep settings and modlists where earlier versions put them, whatever the app is called
+app.setPath('userData', require('path').join(app.getPath('appData'), 'rimworld-modmgr'));
 const fs = require('fs');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -333,7 +335,7 @@ function createWindow() {
     width: 1280,
     height: 820,
     backgroundColor: '#14161a',
-    title: 'RimWorld Mod Manager',
+    title: 'YARMM - Yet Another Rimworld Mod Manager',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
   win.setMenuBarVisibility(false);

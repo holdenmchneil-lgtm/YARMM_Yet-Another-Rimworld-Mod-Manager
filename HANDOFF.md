@@ -1,6 +1,12 @@
 # HANDOFF (single file, replaced each milestone)
 
-## Milestone 8 (latest)
+## Milestone 9 (latest)
+- Renamed to YARMM - Yet Another Rimworld Mod Manager (window title, header, README, package productName). npm package name stays `rimworld-modmgr`, and `main.js` pins `userData` to `%APPDATA%\rimworld-modmgr` so existing settings/modlists keep working.
+- Release pipeline: `electron-builder` config in package.json (`npm run dist` -> `dist/YARMM-<ver>-portable.exe` + `-nsis.exe`, unsigned). `.github/workflows/ci.yml` runs tests on push/PR; `.github/workflows/release.yml` builds and publishes a GitHub Release when a `v*` tag is pushed. Version is 0.2.0. NOT run yet (sandbox is Linux with no GitHub Actions), so the first tag push is the real test. `.gitignore` added (node_modules, dist).
+- Collection detail never shows Subscribers (filtered in `collectionDetail`).
+- Mac version: NOT built. Notes: electron-builder `--mac` on a macos-latest runner; GOG/Steam detection in `src/core/paths.js` is Windows registry based; Mac ModsConfig is `~/Library/Application Support/RimWorld/Config`; game is an .app bundle (`Contents/MacOS/RimWorldMac`); SteamCMD needs the osx tarball + `steamcmd.sh` in `src/core/steamcmd.js`; `driveRoot` in main.js is Windows-specific; unsigned apps hit Gatekeeper (right-click Open) unless notarized ($99/yr Apple Developer account); needs a Mac tester.
+
+## Milestone 8
 - Collection/mod details: star rating + ratings count scraped from the item page (`pageRating`/`parseRatingPage` in workshop.js; selectors `.fileRatingDetails img`, `.numRatings` are UNVERIFIED live; hidden if unreadable). Contents list has a search box (`contentsBlock` in renderer.js), also used for saved lists.
 - Modlists (Workshop collections) tab: Exclude DLC filter removed (Steam's own filter does not work). It remains on Browse mods.
 - Library: checkboxes with shift-click ranges, Select all, "Enable selected", "Disable selected", "Enable all (N)" (acts on the filtered Available list; confirms above 20). Core/official DLC are never bulk-disabled.
