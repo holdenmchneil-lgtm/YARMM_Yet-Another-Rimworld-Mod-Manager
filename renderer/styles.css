@@ -31,6 +31,14 @@ ul.mods li.dragover { border-top:2px solid var(--accent); }
 ul.mods li .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 ul.mods li .by { color:var(--dim); font-size:12px; }
 ul.mods li button { padding:2px 8px; }
+ul.mods li.sel { background:rgba(240,165,0,.12); }
+ul.mods li input[type=checkbox] { flex:none; margin:0; }
+.bulk { display:flex; align-items:center; gap:10px; margin-bottom:6px; }
+.bulk small { color:var(--dim); margin-left:auto; }
+.d-search { width:100%; margin:6px 0 8px; }
+.stars { color:#9bd13b; letter-spacing:2px; font-size:16px; }
+.stars .off { color:#3d4650; }
+.rating-line { margin:6px 0; font-size:13px; color:var(--dim); }
 .badge { font-size:11px; padding:1px 6px; border-radius:8px; background:var(--line); color:var(--dim); }
 .badge.workshop { color:#7db4e6; } .badge.official { color:var(--ok); }
 .badge.link { cursor:pointer; color:#c9a0e6; }

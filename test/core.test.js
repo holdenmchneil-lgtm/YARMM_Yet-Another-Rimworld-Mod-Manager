@@ -655,3 +655,27 @@ test('Most popular for collections ranks by rating and favorites, honours the ti
     global.fetch = realFetch;
   }
 });
+
+test('sortMods: frameworks before patches, alphabetical ties, alternatives, forceLoad*', () => {
+  const mk = (id, o = {}) => parseAbout(about({ id, ...o }));
+  const mods = [mk('ludeon.rimworld'), mk('z.zeta'), mk('a.alpha'), mk('m.patch', { deps: [{ id: 'z.zeta' }] }), mk('k.fw')];
+  const byId = new Map(mods.map((m) => [m.packageId, m]));
+  const r1 = sortMods(['m.patch', 'z.zeta', 'a.alpha', 'k.fw', 'ludeon.rimworld'], byId, '1.5').order;
+  const r2 = sortMods(['ludeon.rimworld', 'k.fw', 'a.alpha', 'z.zeta', 'm.patch'], byId, '1.5').order;
+  assert.deepEqual(r1, r2); // input order does not matter
+  assert.equal(r1[0], 'ludeon.rimworld');
+  assert.ok(r1.indexOf('z.zeta') < r1.indexOf('m.patch'));
+  assert.ok(r1.indexOf('m.patch') > r1.indexOf('k.fw')); // the add-on (depth 1) sits after unconstrained mods
+  assert.deepEqual(r1.slice(0, 4), ['ludeon.rimworld', 'a.alpha', 'k.fw', 'z.zeta']); // alphabetical among equals
+  const x = parseAbout('<ModMetaData><name>X</name><packageId>x.x</packageId><forceLoadAfter><li>y.y</li></forceLoadAfter><modDependencies><li><packageId>gone.dep</packageId><alternativePackageIds><li>alt.dep</li></alternativePackageIds></li></modDependencies></ModMetaData>');
+  assert.deepEqual(x.loadAfter, ['y.y']);
+  const bm = new Map([['x.x', x], ['y.y', mk('y.y')], ['alt.dep', mk('alt.dep')]]);
+  const o = sortMods(['x.x', 'y.y', 'alt.dep'], bm, '1.5').order;
+  assert.ok(o.indexOf('y.y') < o.indexOf('x.x') && o.indexOf('alt.dep') < o.indexOf('x.x'));
+});
+
+test('rating is read from an item page', () => {
+  const html = '<div class="fileRatingDetails"><img src="https://x/5-star_large.png"></div><div class="numRatings">1,230 ratings</div>';
+  assert.deepEqual(workshop.parseRatingPage(html), { stars: 5, count: 1230 });
+  assert.equal(workshop.parseRatingPage('<p>nothing</p>'), null);
+});

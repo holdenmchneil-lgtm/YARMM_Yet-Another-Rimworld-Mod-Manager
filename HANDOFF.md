@@ -1,6 +1,13 @@
 # HANDOFF (single file, replaced each milestone)
 
-## Milestone 7 (latest)
+## Milestone 8 (latest)
+- Collection/mod details: star rating + ratings count scraped from the item page (`pageRating`/`parseRatingPage` in workshop.js; selectors `.fileRatingDetails img`, `.numRatings` are UNVERIFIED live; hidden if unreadable). Contents list has a search box (`contentsBlock` in renderer.js), also used for saved lists.
+- Modlists (Workshop collections) tab: Exclude DLC filter removed (Steam's own filter does not work). It remains on Browse mods.
+- Library: checkboxes with shift-click ranges, Select all, "Enable selected", "Disable selected", "Enable all (N)" (acts on the filtered Available list; confirms above 20). Core/official DLC are never bulk-disabled.
+- Sorter rewritten (`src/core/sort.js`) after RimSort/RimPy: pre-core mods, core+DLC, then topological order by depth (frameworks before patches) with alphabetical tie-break, so result is independent of input order. Reads `forceLoadBefore/After` and `alternativePackageIds` (also satisfies the missing-dependency check).
+- Tests: 41 passing. Not covered: community sort rules (RimSort loadTop/loadBottom database), incompatibleWith.
+
+## Milestone 7
 - Collection hover tile and detail show Favorited (not Subscribers; Steam reports none for collections). `preview()` returns `favorites`.
 - Detail dialog: description now above Contents; fixed literal "null" text (replaceChildren stringified nulls); dialog is 80vw x 80vh, contents in columns, description capped at 38vh.
 - Collections browser: game version filter (`#clVersion`, sends `requiredtags[0]`), also applied to the Most popular pool and its cache key.

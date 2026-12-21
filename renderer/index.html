@@ -36,6 +36,7 @@
     <div class="cols">
       <div class="col">
         <h2>Active <span id="activeCount"></span> <small>drag to reorder, click a name for details</small></h2>
+        <div class="bulk"><label><input type="checkbox" id="actSelAll"> Select all</label><button id="btnDisableSel" disabled>Disable selected</button><small>shift-click to select a range</small></div>
         <ul id="activeList" class="mods"></ul>
       </div>
       <div class="col">
@@ -56,6 +57,7 @@
             <option value="none">No known source</option>
           </select>
         </div>
+        <div class="bulk"><label><input type="checkbox" id="availSelAll"> Select all</label><button id="btnEnableSel" disabled>Enable selected</button><button id="btnEnableAll" class="primary">Enable all</button><small>shift-click to select a range</small></div>
         <ul id="availList" class="mods"></ul>
       </div>
     </div>
@@ -106,7 +108,6 @@
         <select id="clSort"></select>
         <select id="clPeriod"></select>
         <select id="clVersion" title="Game version"></select>
-        <details id="clDlc" class="multi"><summary>Exclude DLC</summary><div class="multi-body"></div></details>
         <select id="clPer" title="Results per page"></select>
         <button id="clGo" class="primary">Search</button>
         <span class="spacer"></span>

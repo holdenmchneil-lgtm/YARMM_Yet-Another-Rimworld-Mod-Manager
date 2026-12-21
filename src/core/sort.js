@@ -3,10 +3,15 @@ const { depsFor, loadAfterFor } = require('./mods');
 const { OFFICIAL_ORDER } = require('./modsconfig');
 
 /**
- * Stable topological sort of an active list using dependencies, loadAfter and loadBefore.
- * Among mods that are free to go, official content goes first (in canonical order), then the
- * original order is kept. Explicit loadBefore wins, so Harmony (loadBefore core) can still go first.
- * Returns { order, cycles } where cycles lists ids that could not be ordered (appended in original order).
+ * Load-order sort modelled on RimSort / RimPy:
+ *  1. mods that must load before core (loadBefore core, e.g. Harmony) and everything they need;
+ *  2. core, then official DLC in canonical order;
+ *  3. everything else as a topological order over modDependencies, loadAfter, loadBefore (and forceLoad*);
+ *     among mods that are free to go, shallower mods (frameworks / libraries) come before deeper ones (patches and
+ *     add-ons that sit on top of other mods), and ties are broken alphabetically by name, so the result is stable
+ *     and does not depend on the order the list was in.
+ * A dependency that is not active but has an active alternativePackageId is ordered against the alternative.
+ * Returns { order, cycles }; mods that form a loop are appended in their original order.
  */
 function sortMods(active, byId, gameVer) {
   const ids = [...new Set(active.map((s) => String(s).trim().toLowerCase()).filter(Boolean))];
@@ -16,6 +21,7 @@ function sortMods(active, byId, gameVer) {
     const i = OFFICIAL_ORDER.indexOf(id);
     return i < 0 ? Infinity : i;
   };
+  const nameOf = (id) => ((byId.get(id) && byId.get(id).name) || id).toLowerCase();
 
   const after = new Map(ids.map((id) => [id, new Set()])); // a -> mods that must come after a
   const addEdge = (a, b) => {
@@ -24,17 +30,20 @@ function sortMods(active, byId, gameVer) {
   for (const id of ids) {
     const m = byId.get(id);
     if (!m) continue;
-    for (const d of depsFor(m, gameVer)) addEdge(d.packageId, id);
+    for (const d of depsFor(m, gameVer)) {
+      if (set.has(d.packageId)) addEdge(d.packageId, id);
+      else for (const alt of d.alternatives || []) addEdge(alt, id);
+    }
     for (const a of loadAfterFor(m, gameVer)) addEdge(a, id);
     for (const b of m.loadBefore) addEdge(id, b);
   }
 
   const indeg = new Map(ids.map((id) => [id, 0]));
   for (const bs of after.values()) for (const b of bs) indeg.set(b, indeg.get(b) + 1);
-
-  // Mods that must load before official content (e.g. Harmony, loadBefore core) go first, then core/DLC, then the rest.
   const before = new Map(ids.map((id) => [id, new Set()]));
   for (const [a, bs] of after) for (const b of bs) before.get(b).add(a);
+
+  // Mods that must load before official content go first, along with what they need.
   const pre = new Set();
   const queue = ids.filter((id) => rank(id) !== Infinity);
   while (queue.length) {
@@ -45,9 +54,30 @@ function sortMods(active, byId, gameVer) {
       }
     }
   }
+
+  // Depth = longest chain of mods that must come before this one (0 for a mod nothing constrains).
+  const depth = new Map();
+  const visiting = new Set();
+  const depthOf = (id) => {
+    if (depth.has(id)) return depth.get(id);
+    if (visiting.has(id)) return 0; // loop: cut it here, the main pass reports it
+    visiting.add(id);
+    let d = 0;
+    for (const p of before.get(id)) d = Math.max(d, depthOf(p) + 1);
+    visiting.delete(id);
+    depth.set(id, d);
+    return d;
+  };
+  ids.forEach(depthOf);
+
   const better = (a, b) => {
     if (pre.has(a) !== pre.has(b)) return pre.has(a);
-    return rank(a) !== rank(b) ? rank(a) < rank(b) : idx.get(a) < idx.get(b);
+    if (rank(a) !== rank(b)) return rank(a) < rank(b);
+    if (depth.get(a) !== depth.get(b)) return depth.get(a) < depth.get(b);
+    const na = nameOf(a);
+    const nb = nameOf(b);
+    if (na !== nb) return na < nb;
+    return idx.get(a) < idx.get(b);
   };
   const order = [];
   const done = new Set();

@@ -22,6 +22,7 @@ const liDeps = (node) =>
       packageId: norm(li.packageId),
       displayName: text(li.displayName),
       url: text(li.steamWorkshopUrl) || text(li.downloadUrl),
+      alternatives: liStrings(li.alternativePackageIds).map(norm),
     }))
     .filter((d) => d.packageId);
 
@@ -51,9 +52,9 @@ function parseAbout(xml) {
     supportedVersions: liStrings(m.supportedVersions).map(normVer).filter(Boolean),
     dependencies: liDeps(m.modDependencies),
     dependenciesByVersion: byVersion(m.modDependenciesByVersion, liDeps),
-    loadAfter: liStrings(m.loadAfter).map(norm),
+    loadAfter: [...liStrings(m.loadAfter), ...liStrings(m.forceLoadAfter)].map(norm),
     loadAfterByVersion: byVersion(m.loadAfterByVersion, (n) => liStrings(n).map(norm)),
-    loadBefore: liStrings(m.loadBefore).map(norm),
+    loadBefore: [...liStrings(m.loadBefore), ...liStrings(m.forceLoadBefore)].map(norm),
     incompatibleWith: liStrings(m.incompatibleWith).map(norm),
   };
 }
@@ -141,7 +142,7 @@ function validate(active, byId, gameVer, allMods = []) {
       issues.push({ level: 'warn', id, msg: `${m.name} does not list support for ${gameVer} (supports ${m.supportedVersions.join(', ')})` });
     }
     for (const d of depsFor(m, gameVer)) {
-      if (!set.has(d.packageId)) {
+      if (!set.has(d.packageId) && !(d.alternatives || []).some((a) => set.has(a))) {
         issues.push({
           level: 'error',
           id,

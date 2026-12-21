@@ -296,10 +296,27 @@ function normDetail(r, author) {
   };
 }
 
+/** Star rating and number of ratings from an item's Steam page: { stars, count } or null if the page can't be read. */
+function parseRatingPage(html) {
+  const $ = cheerio.load(html);
+  const stars = starRating($('.fileRatingDetails img, .ratingSection img').first().attr('src'));
+  const m = $('.numRatings').first().text().match(/([\d,]+)/);
+  if (stars == null && !m) return null;
+  return { stars, count: m ? Number(m[1].replace(/,/g, '')) : null };
+}
+async function pageRating(id) {
+  try {
+    return parseRatingPage(await get(itemUrl(id)));
+  } catch {
+    return null; // ratings are a nicety
+  }
+}
+
 async function details(id) {
   const [r] = await rawDetails([id]);
   if (!r || Number(r.result) !== 1) throw new Error('Steam has no public item with that id');
-  return normDetail(r, await authorName(r.creator));
+  const [author, rating] = await Promise.all([authorName(r.creator), pageRating(id)]);
+  return { ...normDetail(r, author), rating };
 }
 
 /** Collection page: header details plus every child with its title. Falls back to scraping if the API fails. */
@@ -394,4 +411,4 @@ async function preview(id) {
   return out;
 }
 
-module.exports = { preview, COLLECTION_SORTS, DLCS, DLC_APPIDS, starRating, popularityScore, sizes, PER_PAGE_CHOICES, STEAM_PAGE, bbcodeToText, details, collectionDetail, SORTS, PERIODS, VERSIONS, TYPES, buildUrl, parseBrowse, parseCollection, parseInput, search, collection };
+module.exports = { parseRatingPage, preview, COLLECTION_SORTS, DLCS, DLC_APPIDS, starRating, popularityScore, sizes, PER_PAGE_CHOICES, STEAM_PAGE, bbcodeToText, details, collectionDetail, SORTS, PERIODS, VERSIONS, TYPES, buildUrl, parseBrowse, parseCollection, parseInput, search, collection };

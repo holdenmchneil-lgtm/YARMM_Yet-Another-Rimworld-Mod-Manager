@@ -177,21 +177,45 @@ function renderDetail(d) {
   $('#detailBody').replaceChildren(...[
     h('div', { class: 'd-head' },
       d.image && h('img', { src: d.image, alt: '' }),
-      h('div', {}, h('h3', {}, d.title), d.author && h('div', { class: 'by' }, 'by ' + d.author),
+      h('div', {}, h('h3', {}, d.title), d.author && h('div', { class: 'by' }, 'by ' + d.author), ratingLine(d.rating),
         d.tags && d.tags.length ? h('div', { class: 'tagrow' }, d.tags.map((t) => h('span', { class: 'badge' }, t))) : null)),
     d.meta && d.meta.length ? h('dl', { class: 'meta' }, d.meta.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
     spaceIds.length ? h('div', { class: 'space', id: 'spaceBox' }, 'Checking disk space...') : null,
     h('div', { class: 'd-actions' }, actions),
     d.description ? h('pre', { class: 'desc' }, d.description) : null,
     d.items && d.items.length
-      ? h('div', {}, h('h2', {}, `Contents (${d.items.length})`),
-          h('ul', { class: 'plain d-items' }, d.items.map((it) =>
-            h('li', {},
-              it.status ? h('span', { class: it.status === 'installed' ? 'ok' : 'flag-error' }, it.status === 'installed' ? '✔' : '✖') : null,
-              h('span', { class: 'name' + (it.id ? ' clickable' : ''), onclick: it.id ? () => openDetail('workshop', it.id) : null }, it.title)))))
+      ? contentsBlock(d.items)
       : null
   ].filter(Boolean));
   if (spaceIds.length) fillSpace(spaceIds);
+}
+
+function ratingLine(r) {
+  if (!r || (r.stars == null && r.count == null)) return null;
+  const full = Math.round(r.stars || 0);
+  return h('div', { class: 'rating-line' },
+    r.stars != null ? h('span', { class: 'stars', title: `${r.stars} of 5` }, '★'.repeat(full), h('span', { class: 'off' }, '★'.repeat(5 - full))) : null,
+    r.count != null ? ` ${r.count.toLocaleString()} ratings` : null);
+}
+
+// Contents list with a search box, so a mod can be looked for before downloading the collection
+function contentsBlock(items) {
+  const title = h('h2', {}, `Contents (${items.length})`);
+  const list = h('ul', { class: 'plain d-items' });
+  const search = h('input', { type: 'search', class: 'd-search', placeholder: 'Search this list for a mod' });
+  const paint = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = q ? items.filter((it) => it.title.toLowerCase().includes(q) || String(it.id || '').includes(q)) : items;
+    title.textContent = q ? `Contents (${shown.length} of ${items.length})` : `Contents (${items.length})`;
+    list.replaceChildren(...(shown.length ? shown.map((it) =>
+      h('li', {},
+        it.status ? h('span', { class: it.status === 'installed' ? 'ok' : 'flag-error' }, it.status === 'installed' ? '✔' : '✖') : null,
+        h('span', { class: 'name' + (it.id ? ' clickable' : ''), onclick: it.id ? () => openDetail('workshop', it.id) : null }, it.title))
+    ) : [h('li', {}, 'No mod in this list matches.')]));
+  };
+  search.addEventListener('input', paint);
+  paint();
+  return h('div', {}, title, search, list);
 }
 
 const copyLinks = guard(async (name) => {
@@ -247,12 +271,49 @@ const disable = (id) => {
 
 let dragId = null;
 
+// ---- multi-select (checkboxes; shift-click selects a range) ----
+const SEL = { active: new Set(), avail: new Set() };
+let lastPick = { active: null, avail: null };
+let shownOrder = { active: [], avail: [] };
+function pick(mode, id, e) {
+  const sel = SEL[mode];
+  const on = e.target.checked;
+  const last = lastPick[mode];
+  if (e.shiftKey && last && last !== id) {
+    const order = shownOrder[mode];
+    const a = order.indexOf(last);
+    const b = order.indexOf(id);
+    if (a >= 0 && b >= 0) for (const x of order.slice(Math.min(a, b), Math.max(a, b) + 1)) on ? sel.add(x) : sel.delete(x);
+  } else on ? sel.add(id) : sel.delete(id);
+  lastPick[mode] = id;
+  renderLibrary();
+}
+const bulkEnable = (ids) => {
+  const have = new Set(S.active);
+  const add = ids.filter((id) => !have.has(id));
+  if (!add.length) return toast('Nothing to enable');
+  S.active.push(...add);
+  SEL.avail.clear();
+  changed();
+  toast(`Enabled ${add.length} mods. Use Auto-sort to put them in load order.`);
+};
+const bulkDisable = (ids) => {
+  const drop = new Set(ids.filter((id) => !OFFICIAL(id)));
+  if (!drop.size) return toast('Core and official DLC stay enabled', true);
+  S.active = S.active.filter((x) => !drop.has(x));
+  SEL.active.clear();
+  changed();
+  toast(`Disabled ${drop.size} mods`);
+};
+
 function row(id, m, mode, flagMap) {
   const issue = flagMap.get(id);
   const flagTitle = S.issues.filter((i) => i.id === id).map((i) => i.msg).join('\n');
+  const sel = SEL[mode];
   const li = h(
     'li',
-    { draggable: true, 'data-id': id },
+    { draggable: true, 'data-id': id, class: sel.has(id) ? 'sel' : '' },
+    h('input', { type: 'checkbox', checked: sel.has(id), title: 'Select (shift-click for a range)', onclick: (e) => pick(mode, id, e) }),
     mode === 'active' && h('span', { class: 'by' }, S.active.indexOf(id) + 1),
     h('span', { class: 'name' + (m ? ' clickable' : ''), title: m ? m.packageId : id, onclick: m ? () => openDetail('local', id) : null },
       m ? m.name : id, ' ', m && m.author ? h('span', { class: 'by' }, 'by ' + m.author) : null),
@@ -293,6 +354,8 @@ function renderLibrary() {
     const cur = flagMap.get(i.id);
     if (!cur || i.level === 'error') flagMap.set(i.id, i);
   }
+  shownOrder.active = [...S.active];
+  for (const id of [...SEL.active]) if (!S.active.includes(id)) SEL.active.delete(id);
   $('#activeList').replaceChildren(...S.active.map((id) => row(id, S.byId.get(id), 'active', flagMap)));
   $('#activeCount').textContent = `(${S.active.length})`;
 
@@ -311,8 +374,18 @@ function renderLibrary() {
     })
     .filter((m) => !q || `${m.name} ${m.author} ${m.packageId}`.toLowerCase().includes(q))
     .sort((a, b) => a.name.localeCompare(b.name));
+  shownOrder.avail = avail.map((m) => m.packageId);
+  for (const id of [...SEL.avail]) if (!shownOrder.avail.includes(id)) SEL.avail.delete(id);
   $('#availList').replaceChildren(...avail.map((m) => row(m.packageId, m, 'avail', flagMap)));
   $('#availCount').textContent = `(${avail.length})`;
+  $('#btnEnableAll').textContent = `Enable all (${avail.length})`;
+  $('#btnEnableAll').disabled = !avail.length;
+  $('#btnEnableSel').textContent = `Enable selected (${SEL.avail.size})`;
+  $('#btnEnableSel').disabled = !SEL.avail.size;
+  $('#btnDisableSel').textContent = `Disable selected (${SEL.active.size})`;
+  $('#btnDisableSel').disabled = !SEL.active.size;
+  $('#availSelAll').checked = avail.length > 0 && SEL.avail.size === avail.length;
+  $('#actSelAll').checked = S.active.length > 0 && SEL.active.size === S.active.length;
 
   $('#issues').replaceChildren(
     ...S.issues.map((i) =>
@@ -344,6 +417,21 @@ $('#activeList').addEventListener('dragover', (e) => e.preventDefault());
 $('#activeList').addEventListener('drop', (e) => {
   if (e.target === $('#activeList') && dragId) move(dragId, null);
   dragId = null;
+});
+$('#availSelAll').addEventListener('change', (e) => {
+  SEL.avail = e.target.checked ? new Set(shownOrder.avail) : new Set();
+  renderLibrary();
+});
+$('#actSelAll').addEventListener('change', (e) => {
+  SEL.active = e.target.checked ? new Set(S.active) : new Set();
+  renderLibrary();
+});
+$('#btnEnableSel').addEventListener('click', () => bulkEnable(shownOrder.avail.filter((id) => SEL.avail.has(id))));
+$('#btnDisableSel').addEventListener('click', () => bulkDisable(S.active.filter((id) => SEL.active.has(id))));
+$('#btnEnableAll').addEventListener('click', () => {
+  const ids = [...shownOrder.avail];
+  if (ids.length > 20 && !confirm(`Enable all ${ids.length} mods shown in Available?`)) return;
+  bulkEnable(ids);
 });
 $('#libFilter').addEventListener('input', renderLibrary);
 $('#libSource').addEventListener('change', renderLibrary);
@@ -576,7 +664,6 @@ const initCollections = guard(async () => {
   if (clReady) return;
   clReady = true;
   $('#clSort').replaceChildren(...Object.entries(WS.meta.collectionSorts).map(([k, v]) => h('option', { value: k, selected: k === 'trend' }, v)));
-  fillDlc($('#clDlc'), () => doCollections(1));
   fillPer($('#clPer'));
   $('#clVersion').replaceChildren(h('option', { value: '' }, 'Any game version'), ...WS.meta.versions.map((v) => h('option', { value: v }, v)));
   $('#clVersion').addEventListener('change', () => doCollections(1));
@@ -590,7 +677,7 @@ function syncClPeriod() {
 const doCollections = guard(async (page) => {
   CL.page = page;
   $('#clGrid').replaceChildren(h('p', {}, 'Loading...'));
-  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, version: $('#clVersion').value, excludeDlc: getDlc($('#clDlc')), perPage: Number($('#clPer').value), page });
+  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, version: $('#clVersion').value, perPage: Number($('#clPer').value), page });
   CL.total = r.total;
   $('#clGrid').replaceChildren(
     ...(r.items.length
