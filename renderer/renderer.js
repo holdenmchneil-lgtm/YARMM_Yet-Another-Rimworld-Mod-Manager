@@ -174,7 +174,7 @@ function renderDetail(d) {
   if (d.url) actions.push(h('button', { onclick: () => openLink(d.url) }, d.kind === 'github' ? 'Open on GitHub' : 'Open on Steam'));
 
   const spaceIds = d.kind === 'collection' ? d.items.map((i) => i.id) : d.kind === 'list' ? d.items.filter((i) => i.id && i.status === 'missing').map((i) => i.id) : [];
-  $('#detailBody').replaceChildren(
+  $('#detailBody').replaceChildren(...[
     h('div', { class: 'd-head' },
       d.image && h('img', { src: d.image, alt: '' }),
       h('div', {}, h('h3', {}, d.title), d.author && h('div', { class: 'by' }, 'by ' + d.author),
@@ -182,15 +182,15 @@ function renderDetail(d) {
     d.meta && d.meta.length ? h('dl', { class: 'meta' }, d.meta.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null,
     spaceIds.length ? h('div', { class: 'space', id: 'spaceBox' }, 'Checking disk space...') : null,
     h('div', { class: 'd-actions' }, actions),
+    d.description ? h('pre', { class: 'desc' }, d.description) : null,
     d.items && d.items.length
       ? h('div', {}, h('h2', {}, `Contents (${d.items.length})`),
           h('ul', { class: 'plain d-items' }, d.items.map((it) =>
             h('li', {},
               it.status ? h('span', { class: it.status === 'installed' ? 'ok' : 'flag-error' }, it.status === 'installed' ? '✔' : '✖') : null,
               h('span', { class: 'name' + (it.id ? ' clickable' : ''), onclick: it.id ? () => openDetail('workshop', it.id) : null }, it.title)))))
-      : null,
-    d.description ? h('pre', { class: 'desc' }, d.description) : null
-  );
+      : null
+  ].filter(Boolean));
   if (spaceIds.length) fillSpace(spaceIds);
 }
 
@@ -543,6 +543,8 @@ function renderHover(pv) {
   const parts = [h('div', { class: 'pv-title' }, pv.title)];
   if (pv.description) parts.push(h('div', { class: 'pv-desc' }, pv.description));
   if (pv.kind === 'collection') {
+    const cline = [pv.favorites && `${pv.favorites} favorited`, pv.updated && `updated ${pv.updated}`].filter(Boolean).join(' · ');
+    if (cline) parts.push(h('div', { class: 'pv-meta' }, cline));
     parts.push(h('div', { class: 'pv-h' }, `Contains ${pv.itemCount} item${pv.itemCount === 1 ? '' : 's'}`));
     const tiles = pv.thumbs.map((x) => h('img', { src: x.image, alt: '', title: x.title }));
     if (pv.itemCount > pv.thumbs.length) tiles.push(h('div', { class: 'pv-more' }, `+${pv.itemCount - pv.thumbs.length}`));
@@ -576,6 +578,8 @@ const initCollections = guard(async () => {
   $('#clSort').replaceChildren(...Object.entries(WS.meta.collectionSorts).map(([k, v]) => h('option', { value: k, selected: k === 'trend' }, v)));
   fillDlc($('#clDlc'), () => doCollections(1));
   fillPer($('#clPer'));
+  $('#clVersion').replaceChildren(h('option', { value: '' }, 'Any game version'), ...WS.meta.versions.map((v) => h('option', { value: v }, v)));
+  $('#clVersion').addEventListener('change', () => doCollections(1));
   $('#clPeriod').replaceChildren(...Object.entries(WS.meta.periods).map(([k, v]) => h('option', { value: k, selected: k === '7' }, v)));
   syncClPeriod();
   await doCollections(1);
@@ -586,7 +590,7 @@ function syncClPeriod() {
 const doCollections = guard(async (page) => {
   CL.page = page;
   $('#clGrid').replaceChildren(h('p', {}, 'Loading...'));
-  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, excludeDlc: getDlc($('#clDlc')), perPage: Number($('#clPer').value), page });
+  const r = await call('workshop:search', { section: 'collections', text: $('#clText').value.trim(), sort: $('#clSort').value, days: $('#clPeriod').value, version: $('#clVersion').value, excludeDlc: getDlc($('#clDlc')), perPage: Number($('#clPer').value), page });
   CL.total = r.total;
   $('#clGrid').replaceChildren(
     ...(r.items.length

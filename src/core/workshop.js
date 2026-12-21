@@ -154,13 +154,13 @@ const popularityScore = (rating, favorites) => (rating == null ? 3 : rating) * M
 async function popularCollections(opts) {
   const days = Number(opts.days);
   const windowed = days > 0;
-  const key = JSON.stringify([days, opts.excludeDlc || []]);
+  const key = JSON.stringify([days, opts.excludeDlc || [], opts.version || '']);
   let ranked;
   const hit = popCache.get(key);
   if (hit && Date.now() - hit.t < 10 * 60 * 1000) {
     ranked = hit.data;
   } else {
-    const srcOpts = { section: 'collections', sort: windowed ? 'lastupdated' : 'toprated', excludeDlc: opts.excludeDlc };
+    const srcOpts = { section: 'collections', sort: windowed ? 'lastupdated' : 'toprated', excludeDlc: opts.excludeDlc, version: opts.version };
     const cutoff = windowed ? Date.now() / 1000 - days * 86400 : 0;
     const pool = [];
     for (let p = 1; p <= POOL_PAGES; p++) {
@@ -283,13 +283,14 @@ function normDetail(r, author) {
     author,
     url: itemUrl(id),
     meta: [
-      ['Subscribers', fmtNum(r.lifetime_subscriptions || r.subscriptions)],
+      // collections do not report subscribers on Steam, so only show it for mods
+      Number(r.file_type) === 2 ? null : ['Subscribers', fmtNum(r.lifetime_subscriptions || r.subscriptions)],
       ['Favorited', fmtNum(r.lifetime_favorited || r.favorited)],
       ['Size', fmtSize(r.file_size)],
       ['Posted', fmtDate(r.time_created)],
       ['Updated', fmtDate(r.time_updated)],
       ['Workshop id', id],
-    ].filter(([, v]) => v),
+    ].filter((m) => m && m[1]),
     description: bbcodeToText(r.description).slice(0, 10000),
     tags: (r.tags || []).map((t) => t.tag),
   };
@@ -360,6 +361,7 @@ async function preview(id) {
     description: bbcodeToText(r.description).replace(/\s+/g, ' ').slice(0, 320),
     tags: (r.tags || []).map((t) => t.tag).slice(0, 8),
     subscribers: fmtNum(r.lifetime_subscriptions || r.subscriptions),
+    favorites: fmtNum(r.lifetime_favorited || r.favorited),
     size: fmtSize(r.file_size),
     updated: fmtDate(r.time_updated),
   };

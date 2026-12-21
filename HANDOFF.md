@@ -1,6 +1,12 @@
 # HANDOFF (single file, replaced each milestone)
 
-## Milestone 6 (latest)
+## Milestone 7 (latest)
+- Collection hover tile and detail show Favorited (not Subscribers; Steam reports none for collections). `preview()` returns `favorites`.
+- Detail dialog: description now above Contents; fixed literal "null" text (replaceChildren stringified nulls); dialog is 80vw x 80vh, contents in columns, description capped at 38vh.
+- Collections browser: game version filter (`#clVersion`, sends `requiredtags[0]`), also applied to the Most popular pool and its cache key.
+- Tests: 39 passing. Steam-facing behaviour still unverified live.
+
+## Milestone 6
 Changes:
 - DLC exclude now sends Steam's real parameter `excluded_appids_required_for_use[]=<DLC appid>` (was `excludedtags`, which did nothing). `DLC_APPIDS` in `src/core/workshop.js`. Anomaly 2380740 and Odyssey 3022790 are confirmed from Steam's own URL. Royalty 1149640, Ideology 1392840 and Biotech 1826140 are from memory and UNVERIFIED. The user reports Steam's own collections filter does not seem to work, so this may have no effect on collections even though the request is identical to Steam's.
 - "Most popular" for collections is ranked by us (`popularCollections` in workshop.js): pool of up to 5 Steam pages (150 items, sequential, 10 min cache). All time uses the `toprated` source. A time frame uses `lastupdated` and keeps items updated inside the window. Each item is enriched via GetPublishedFileDetails (`lifetime_favorited`). Score = (stars, 3 if unknown) * log10(1 + favorites). Text searches keep Steam's ordering.
