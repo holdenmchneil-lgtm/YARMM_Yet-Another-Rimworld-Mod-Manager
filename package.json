@@ -14,7 +14,7 @@
     "fast-xml-parser": "^4.5.0"
   },
   "devDependencies": {
-    "electron": "^33.0.0",
+    "electron": "^42.11.16",
     "electron-builder": "^25.1.8"
   },
   "license": "MIT",
