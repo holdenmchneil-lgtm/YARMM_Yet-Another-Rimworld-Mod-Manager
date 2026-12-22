@@ -6,6 +6,7 @@ const path = require('path');
 
 const paths = require('./src/core/paths');
 const { scanMods, indexById, validate, parseAbout } = require('./src/core/mods');
+const { ensureOfficial } = require('./src/core/official');
 const { findMissingDeps } = require('./src/core/deps');
 const { DownloadQueue } = require('./src/core/queue');
 const { spaceVerdict } = require('./src/core/space');
@@ -111,6 +112,19 @@ handle('mods:check', (active) => {
 handle('mods:sort', (active) => {
   const c = ctx();
   return sortMods(active, cache.byId, c.gameVer);
+});
+handle('mods:withOfficial', (active) => {
+  ctx();
+  const installed = cache.mods.filter((m) => m.source === 'official' && m.valid).map((m) => m.packageId);
+  return ensureOfficial(active, installed, loadSettings().disabledOfficial || []);
+});
+handle('official:set', (id, enabled) => {
+  const s = loadSettings();
+  const off = new Set(s.disabledOfficial || []);
+  if (enabled) off.delete(id);
+  else off.add(id);
+  saveSettings({ ...s, disabledOfficial: [...off] });
+  return true;
 });
 handle('mods:apply', (active) => {
   const c = ctx();

@@ -68,12 +68,12 @@ test('scanMods finds official + workshop + local mods', () => {
   assert.equal(mods.length, 3);
 });
 
-test('writeConfig preserves other XML, forces core first, keeps a backup', () => {
+test('writeConfig preserves other XML and the order given, keeps a backup', () => {
   const d = tmp();
   const f = path.join(d, 'ModsConfig.xml');
   fs.writeFileSync(f, `<?xml version="1.0" encoding="utf-8"?>\r\n<ModsConfigData>\r\n  <version>1.5.4297 rev1078</version>\r\n  <activeMods>\r\n    <li>ludeon.rimworld</li>\r\n  </activeMods>\r\n  <knownExpansions>\r\n    <li>ludeon.rimworld.royalty</li>\r\n  </knownExpansions>\r\n</ModsConfigData>`);
   const written = writeConfig(f, ['Brrainz.Harmony', 'ludeon.rimworld.royalty', 'some.mod', 'brrainz.harmony']);
-  assert.deepEqual(written, ['ludeon.rimworld', 'ludeon.rimworld.royalty', 'brrainz.harmony', 'some.mod']);
+  assert.deepEqual(written, ['brrainz.harmony', 'ludeon.rimworld.royalty', 'some.mod']); // a mod may load before official content
   const cfg = readConfig(f);
   assert.deepEqual(cfg.active, written);
   assert.deepEqual(cfg.known, ['ludeon.rimworld.royalty']);
@@ -84,7 +84,7 @@ test('writeConfig preserves other XML, forces core first, keeps a backup', () =>
 
 test('writeConfig creates a new file when none exists', () => {
   const f = path.join(tmp(), 'Config', 'ModsConfig.xml');
-  writeConfig(f, ['a.b'], { versionFallback: '1.5.4297 rev1078' });
+  writeConfig(f, ['ludeon.rimworld', 'a.b'], { versionFallback: '1.5.4297 rev1078' });
   const cfg = readConfig(f);
   assert.deepEqual(cfg.active, ['ludeon.rimworld', 'a.b']);
   assert.equal(cfg.version, '1.5.4297 rev1078');
@@ -735,4 +735,20 @@ test('validate reports conflicts, load-order problems, missing core and _steam s
   assert.equal(issues.find((i) => i.kind === 'order').fix.sort, true);
   const ok = validate(['ludeon.rimworld', 'b.two', 'a.one'], new Map([...byId, ['ludeon.rimworld', mk('ludeon.rimworld')]]), '1.5', mods);
   assert.deepEqual(ok.filter((i) => i.kind === 'order' || i.kind === 'conflict'), []);
+});
+
+const { ensureOfficial } = require('../src/core/official');
+test('official content is switched on by default unless the user turned it off, and stays where the sort put it', () => {
+  const all = ['ludeon.rimworld', 'ludeon.rimworld.royalty', 'ludeon.rimworld.ideology', 'ludeon.rimworld.biotech'];
+  const r = ensureOfficial(['a.mod'], all);
+    assert.deepEqual(r.added.sort(), [...all].sort());
+  for (const id of all) assert.ok(r.active.includes(id));
+  const off = ensureOfficial(['ludeon.rimworld', 'a.mod'], all, ['ludeon.rimworld.royalty']);
+  assert.ok(!off.active.includes('ludeon.rimworld.royalty')); // turned off by hand stays off
+  assert.deepEqual(off.active.filter((x) => x.startsWith('ludeon.')), ['ludeon.rimworld', 'ludeon.rimworld.ideology', 'ludeon.rimworld.biotech']);
+  const pre = ensureOfficial(['brrainz.harmony', 'ludeon.rimworld', 'a.mod'], all);
+  assert.equal(pre.active[0], 'brrainz.harmony'); // a mod placed before Core is not moved
+  assert.equal(pre.active.indexOf('ludeon.rimworld.royalty'), 2); // DLC lands right after Core
+  assert.deepEqual(ensureOfficial(['ludeon.rimworld'], ['ludeon.rimworld.anomaly'], []).active, ['ludeon.rimworld', 'ludeon.rimworld.anomaly']);
+  assert.deepEqual(ensureOfficial(['x'], []).added, []); // nothing installed, nothing added
 });

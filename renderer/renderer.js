@@ -240,13 +240,18 @@ const loadLibrary = guard(async (keepActive = false) => {
   for (const m of r.mods) if (m.packageId && !S.byId.has(m.packageId)) S.byId.set(m.packageId, m);
   S.gameVersion = r.gameVersion;
   S.loaded = true;
-  if (keepActive) {
-    S.issues = await call('mods:check', S.active);
-  } else {
+  if (!keepActive) {
     S.active = r.active;
-    S.issues = r.issues;
     S.dirty = false;
   }
+  // Core and every installed DLC are on by default, unless the user switched one off by hand
+  const o = await call('mods:withOfficial', S.active);
+  if (o.added.length) {
+    S.active = o.active;
+    S.dirty = true;
+    toast(`Switched on official content that was off: ${o.added.map(officialName).join(', ')}. Press Apply to game to save.`);
+  }
+  S.issues = await call('mods:check', S.active);
   renderLibrary();
 });
 
@@ -268,11 +273,21 @@ function move(id, beforeId) {
   else S.active.splice(i, 0, id);
   changed();
 }
-const enable = (id) => !S.active.includes(id) && move(id, null);
-const disable = (id) => {
+const officialName = (id) => (id === 'ludeon.rimworld' ? 'Core' : id.replace('ludeon.rimworld.', '').replace(/^./, (c) => c.toUpperCase()));
+const enable = guard(async (id) => {
+  if (S.active.includes(id)) return;
+  if (OFFICIAL(id)) {
+    await call('official:set', id, true); // official content goes back to its usual place
+    S.active = (await call('mods:withOfficial', [...S.active])).active;
+    return changed();
+  }
+  move(id, null);
+});
+const disable = guard(async (id) => {
+  if (OFFICIAL(id)) await call('official:set', id, false); // remembered, so it is not switched back on
   S.active = S.active.filter((x) => x !== id);
   changed();
-};
+});
 
 let dragId = null;
 
@@ -293,15 +308,17 @@ function pick(mode, id, e) {
   lastPick[mode] = id;
   renderLibrary();
 }
-const bulkEnable = (ids) => {
+const bulkEnable = guard(async (ids) => {
   const have = new Set(S.active);
   const add = ids.filter((id) => !have.has(id));
   if (!add.length) return toast('Nothing to enable');
+  for (const id of add.filter(OFFICIAL)) await call('official:set', id, true);
   S.active.push(...add);
+  S.active = (await call('mods:withOfficial', S.active)).active;
   SEL.avail.clear();
   changed();
   toast(`Enabled ${add.length} mods. Use Auto-sort to put them in load order.`);
-};
+});
 const bulkDisable = (ids) => {
   const drop = new Set(ids.filter((id) => !OFFICIAL(id)));
   if (!drop.size) return toast('Core and official DLC stay enabled', true);
@@ -602,7 +619,7 @@ const applyList = guard(async (name) => {
       toast(`${plan.missing.length} mods from the list are not installed and have no Workshop id`, true);
     }
   }
-  S.active = plan.active;
+  S.active = (await call('mods:withOfficial', plan.active)).active; // official content stays on even if the list left it out
   showTab('library');
   changed();
   if (plan.missing.length) toast(`${plan.missing.length} mod(s) from the list are still missing`, true);

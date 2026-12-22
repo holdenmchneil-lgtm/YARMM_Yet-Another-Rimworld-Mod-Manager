@@ -30,12 +30,9 @@ function readConfig(file) {
   return { exists: true, version: v ? v[1].trim() : '', active: liList(xml, 'activeMods'), known: liList(xml, 'knownExpansions') };
 }
 
-/** Core first, then official DLC in canonical order, then everything else in the order given. De-duplicated. */
+/** The order exactly as given (so a mod can load before Core or a DLC when it needs to), lowercased and de-duplicated. */
 function finalOrder(active) {
-  const clean = [...new Set(active.map((s) => String(s).trim().toLowerCase()).filter(Boolean))];
-  if (!clean.includes('ludeon.rimworld')) clean.unshift('ludeon.rimworld');
-  const official = OFFICIAL_ORDER.filter((id) => clean.includes(id));
-  return [...official, ...clean.filter((id) => !OFFICIAL_ORDER.includes(id))];
+  return [...new Set(active.map((s) => String(s).trim().toLowerCase()).filter(Boolean))];
 }
 
 const block = (tag, ids) => `<${tag}>\n${ids.map((id) => `    <li>${esc(id)}</li>`).join('\n')}\n  </${tag}>`;
