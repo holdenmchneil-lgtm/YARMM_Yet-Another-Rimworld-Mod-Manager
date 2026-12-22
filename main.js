@@ -318,7 +318,7 @@ handle('local:detail', (packageId) => {
       ['Workshop id', m.workshopId],
       ['Folder', m.folder],
     ].filter(([, v]) => v),
-    description: String(m.description || '').replace(/<[^>]+>/g, ''),
+    description: String(m.description || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
     tags: [],
   };
 });
