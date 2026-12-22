@@ -128,38 +128,75 @@ const workshopIdFromUrl = (url) => {
   return m ? m[1] : '';
 };
 
-/** Problems with an active list: not installed, missing dependencies, version mismatch, duplicates. */
+/** Spellings of a package id that may refer to the same mod (RimWorld adds _steam to a Workshop copy when a local copy exists). */
+const aliasesOf = (id) => {
+  const x = norm(id);
+  return [...new Set([x, x + '_steam', x.replace(/_steam$/, '')])];
+};
+
+/**
+ * Everything wrong (or worth knowing) about an active list, in the order the game will load it:
+ * not installed, missing dependencies, incompatible pairs, load-order violations, version mismatch, duplicates.
+ * Each issue: { level: 'error'|'warn', kind, id, msg, fix? }.
+ */
 function validate(active, byId, gameVer, allMods = []) {
   const issues = [];
-  const set = new Set(active.map(norm));
-  for (const id of set) {
+  const list = [...new Set(active.map(norm))];
+  const pos = new Map(list.map((id, i) => [id, i]));
+  const activeFor = (id) => aliasesOf(id).filter((x) => pos.has(x));
+  const nameOf = (id) => (byId.get(id) ? byId.get(id).name : id);
+  if (!pos.has('ludeon.rimworld')) issues.push({ level: 'error', kind: 'core', id: 'ludeon.rimworld', msg: 'Core (ludeon.rimworld) is not active. The game will not start without it.' });
+
+  const conflictSeen = new Set();
+  for (const id of list) {
     const m = byId.get(id);
     if (!m) {
-      issues.push({ level: 'error', id, msg: `${id} is active but not installed` });
+      issues.push({ level: 'error', kind: 'missing-mod', id, msg: `${id} is active but not installed` });
       continue;
     }
     if (gameVer && m.source !== 'official' && m.supportedVersions.length && !m.supportedVersions.includes(gameVer)) {
-      issues.push({ level: 'warn', id, msg: `${m.name} does not list support for ${gameVer} (supports ${m.supportedVersions.join(', ')})` });
+      issues.push({ level: 'warn', kind: 'version', id, msg: `${m.name} does not list support for ${gameVer} (supports ${m.supportedVersions.join(', ')})` });
     }
     for (const d of depsFor(m, gameVer)) {
-      if (!set.has(d.packageId) && !(d.alternatives || []).some((a) => set.has(a))) {
+      if (!activeFor(d.packageId).length && !(d.alternatives || []).some((a) => activeFor(a).length)) {
         issues.push({
           level: 'error',
+          kind: 'dependency',
           id,
           msg: `${m.name} needs ${d.displayName || d.packageId}, which is not active`,
           fix: { packageId: d.packageId, workshopId: workshopIdFromUrl(d.url) },
         });
       }
     }
+    for (const inc of m.incompatibleWith || []) {
+      for (const other of activeFor(inc)) {
+        const key = [id, other].sort().join('|');
+        if (other === id || conflictSeen.has(key)) continue;
+        conflictSeen.add(key);
+        issues.push({ level: 'error', kind: 'conflict', id, other, msg: `${m.name} is incompatible with ${nameOf(other)}. Disable one of them.` });
+      }
+    }
+    // load order: what must come before this mod / after this mod, compared with where they are now
+    const wrongBefore = [];
+    const wrongAfter = [];
+    const mustBefore = [...depsFor(m, gameVer).map((d) => d.packageId), ...loadAfterFor(m, gameVer)];
+    for (const t of mustBefore) for (const o of activeFor(t)) if (o !== id && pos.get(o) > pos.get(id)) wrongBefore.push(nameOf(o));
+    for (const t of m.loadBefore || []) for (const o of activeFor(t)) if (o !== id && pos.get(o) < pos.get(id)) wrongAfter.push(nameOf(o));
+    if (wrongBefore.length || wrongAfter.length) {
+      const parts = [];
+      if (wrongBefore.length) parts.push(`after ${[...new Set(wrongBefore)].slice(0, 3).join(', ')}${new Set(wrongBefore).size > 3 ? ` and ${new Set(wrongBefore).size - 3} more` : ''}`);
+      if (wrongAfter.length) parts.push(`before ${[...new Set(wrongAfter)].slice(0, 3).join(', ')}${new Set(wrongAfter).size > 3 ? ` and ${new Set(wrongAfter).size - 3} more` : ''}`);
+      issues.push({ level: 'warn', kind: 'order', id, msg: `${m.name} should load ${parts.join(' and ')}`, fix: { sort: true } });
+    }
   }
   const seen = new Map();
   for (const m of allMods) {
     if (!m.packageId) continue;
     if (seen.has(m.packageId)) {
-      issues.push({ level: 'warn', id: m.packageId, msg: `${m.packageId} is installed twice (${seen.get(m.packageId)} and ${m.folderName})` });
+      issues.push({ level: 'warn', kind: 'duplicate', id: m.packageId, msg: `${m.packageId} is installed twice (${seen.get(m.packageId)} and ${m.folderName})` });
     } else seen.set(m.packageId, m.folderName);
   }
   return issues;
 }
 
-module.exports = { parseAbout, scanMods, indexById, validate, depsFor, loadAfterFor, workshopIdFromUrl, norm, normVer };
+module.exports = { aliasesOf, parseAbout, scanMods, indexById, validate, depsFor, loadAfterFor, workshopIdFromUrl, norm, normVer };

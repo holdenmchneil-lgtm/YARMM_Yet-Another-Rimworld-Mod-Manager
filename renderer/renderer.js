@@ -90,9 +90,14 @@ function askText(label, def = '') {
     i.focus();
   });
 }
+function problemCounts() {
+  const e = S.issues.filter((i) => i.level === 'error').length;
+  const w = S.issues.length - e;
+  return (e ? ` · ${e} error${e === 1 ? '' : 's'}` : '') + (w ? ` · ${w} warning${w === 1 ? '' : 's'}` : '');
+}
 function setStatus() {
   $('#status').textContent = S.loaded
-    ? `RimWorld ${S.gameVersion || '?'} · ${S.active.length} active · ${S.mods.length} installed${S.dirty ? ' · UNSAVED CHANGES' : ''}`
+    ? `RimWorld ${S.gameVersion || '?'} · ${S.active.length} active · ${S.mods.length} installed${S.dirty ? ' · UNSAVED CHANGES' : ''}${problemCounts()}`
     : '';
 }
 const allLinks = (m) => ({ ...(m.links || {}), ...(S.found[m.packageId] || {}) });
@@ -354,12 +359,14 @@ function renderLibrary() {
     const cur = flagMap.get(i.id);
     if (!cur || i.level === 'error') flagMap.set(i.id, i);
   }
-  shownOrder.active = [...S.active];
-  for (const id of [...SEL.active]) if (!S.active.includes(id)) SEL.active.delete(id);
-  $('#activeList').replaceChildren(...S.active.map((id) => row(id, S.byId.get(id), 'active', flagMap)));
-  $('#activeCount').textContent = `(${S.active.length})`;
-
   const q = $('#libFilter').value.trim().toLowerCase();
+  const matches = (id, m) => !q || `${m ? m.name : ''} ${m ? m.author : ''} ${id}`.toLowerCase().includes(q);
+  const activeShown = S.active.filter((id) => matches(id, S.byId.get(id)));
+  shownOrder.active = activeShown;
+  for (const id of [...SEL.active]) if (!S.active.includes(id)) SEL.active.delete(id);
+  $('#activeList').replaceChildren(...activeShown.map((id) => row(id, S.byId.get(id), 'active', flagMap)));
+  $('#activeCount').textContent = q ? `(${activeShown.length} of ${S.active.length})` : `(${S.active.length})`;
+
   const src = $('#libSource').value;
   const act = new Set(S.active);
   const avail = S.mods
@@ -372,7 +379,7 @@ function renderLibrary() {
       const n = Object.keys(l).length;
       return v === 'nosteam' ? !l.workshop : v === 'single' ? n === 1 : v === 'multi' ? n > 1 : n === 0;
     })
-    .filter((m) => !q || `${m.name} ${m.author} ${m.packageId}`.toLowerCase().includes(q))
+    .filter((m) => matches(m.packageId, m))
     .sort((a, b) => a.name.localeCompare(b.name));
   shownOrder.avail = avail.map((m) => m.packageId);
   for (const id of [...SEL.avail]) if (!shownOrder.avail.includes(id)) SEL.avail.delete(id);
@@ -385,18 +392,61 @@ function renderLibrary() {
   $('#btnDisableSel').textContent = `Disable selected (${SEL.active.size})`;
   $('#btnDisableSel').disabled = !SEL.active.size;
   $('#availSelAll').checked = avail.length > 0 && SEL.avail.size === avail.length;
-  $('#actSelAll').checked = S.active.length > 0 && SEL.active.size === S.active.length;
+  $('#actSelAll').checked = activeShown.length > 0 && activeShown.every((id) => SEL.active.has(id));
 
-  $('#issues').replaceChildren(
-    ...S.issues.map((i) =>
-      h('div', { class: 'issue' },
-        h('span', { class: 'flag-' + i.level }, i.level === 'error' ? '✖' : '⚠'),
-        h('span', {}, i.msg),
-        i.fix && i.fix.workshopId && dlButton('workshop', i.fix.workshopId, i.fix.packageId, false, 'Download dependency'))
-    )
-  );
+  renderProblems();
   setStatus();
 }
+
+const KIND_TITLE = { core: 'Core', 'missing-mod': 'Active but not installed', dependency: 'Missing dependencies', conflict: 'Conflicts (incompatible mods)', order: 'Load order', version: 'Game version', duplicate: 'Duplicates' };
+const KIND_ORDER = ['core', 'conflict', 'dependency', 'missing-mod', 'order', 'version', 'duplicate'];
+
+function jumpToMod(id) {
+  if (!shownOrder.active.includes(id) && S.active.includes(id)) {
+    $('#libFilter').value = '';
+    renderLibrary();
+  }
+  const li = [...document.querySelectorAll('#activeList li')].find((x) => x.dataset.id === id);
+  if (!li) return;
+  li.scrollIntoView({ block: 'center' });
+  li.classList.add('flash');
+  setTimeout(() => li.classList.remove('flash'), 1800);
+}
+
+function renderProblems() {
+  const box = $('#problems');
+  const errors = S.issues.filter((i) => i.level === 'error').length;
+  const warns = S.issues.length - errors;
+  $('#problemsSummary').textContent = S.issues.length
+    ? `Problems: ${errors} error${errors === 1 ? '' : 's'}, ${warns} warning${warns === 1 ? '' : 's'}`
+    : 'No problems found in the active list';
+  box.classList.toggle('has-error', errors > 0);
+  if (errors && !box.dataset.touched) box.open = true;
+  const groups = new Map();
+  for (const i of S.issues) {
+    const k = i.kind || 'other';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(i);
+  }
+  const kinds = [...groups.keys()].sort((a, b) => (KIND_ORDER.indexOf(a) + 99) % 99 - (KIND_ORDER.indexOf(b) + 99) % 99);
+  $('#issues').replaceChildren(
+    ...kinds.flatMap((k) => {
+      const list = groups.get(k);
+      const hasErr = list.some((i) => i.level === 'error');
+      return [
+        h('h4', {}, h('span', { class: hasErr ? 'flag-error' : 'flag-warn' }, hasErr ? '✖' : '⚠'), `${KIND_TITLE[k] || k} (${list.length})`,
+          k === 'order' ? h('button', { onclick: () => $('#btnSort').click() }, 'Auto-sort now') : null),
+        ...list.map((i) =>
+          h('div', { class: 'issue' },
+            h('span', { class: 'flag-' + i.level }, i.level === 'error' ? '✖' : '⚠'),
+            h('span', { class: 'msg', title: 'Show this mod in the Active list', onclick: () => jumpToMod(i.id) }, i.msg),
+            i.fix && i.fix.workshopId && dlButton('workshop', i.fix.workshopId, i.fix.packageId, false, 'Download dependency'))
+        ),
+      ];
+    })
+  );
+}
+$('#problems').addEventListener('toggle', (e) => { e.target.dataset.touched = '1'; });
 
 const removeMod = guard(async (m) => {
   if (!confirm(`Move "${m.name}" to the recycle bin?\n${m.folder}`)) return;
@@ -423,7 +473,7 @@ $('#availSelAll').addEventListener('change', (e) => {
   renderLibrary();
 });
 $('#actSelAll').addEventListener('change', (e) => {
-  SEL.active = e.target.checked ? new Set(S.active) : new Set();
+  SEL.active = e.target.checked ? new Set(shownOrder.active) : new Set();
   renderLibrary();
 });
 $('#btnEnableSel').addEventListener('click', () => bulkEnable(shownOrder.avail.filter((id) => SEL.avail.has(id))));
@@ -920,8 +970,8 @@ const renderSettings = guard(async () => {
   $('#setGithub').value = s.githubToken || '';
 });
 async function useGameDir(dir) {
-  await call('settings:set', { gameDir: dir });
-  $('#setGameDir').value = dir;
+  const saved = await call('settings:set', { gameDir: dir });
+  $('#setGameDir').value = saved.gameDir;
   S.loaded = false;
   await loadLibrary(false);
   if (S.loaded) showTab('library');

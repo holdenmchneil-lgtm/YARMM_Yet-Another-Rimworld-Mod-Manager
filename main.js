@@ -65,11 +65,17 @@ handle('settings:get', () => {
   return { ...s, configFile: paths.modsConfigPath(), detectedExe: paths.isGameDir(s.gameDir) ? paths.findExe(s.gameDir) : '' };
 });
 handle('settings:set', (patch) => {
+  patch = { ...patch };
+  if (patch.gameDir) {
+    const dir = paths.resolveGameDir(patch.gameDir);
+    if (!dir) throw new Error(`That folder does not look like a RimWorld install (no Data\\Core inside it): ${patch.gameDir}`);
+    patch.gameDir = dir;
+  }
   const s = { ...loadSettings(), ...patch };
   saveSettings(s);
   return s;
 });
-handle('gog:detect', () => paths.detectGog());
+handle('gog:detect', () => paths.detectGog([app.getAppPath(), process.env.PORTABLE_EXECUTABLE_DIR, path.dirname(process.execPath)]));
 handle('dialog:exe', async () => {
   const s = loadSettings();
   const r = await dialog.showOpenDialog(win, { properties: ['openFile'], defaultPath: s.gameDir || undefined, filters: [{ name: 'Game executable', extensions: ['exe'] }] });

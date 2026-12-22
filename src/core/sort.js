@@ -1,5 +1,5 @@
 'use strict';
-const { depsFor, loadAfterFor } = require('./mods');
+const { depsFor, loadAfterFor, aliasesOf } = require('./mods');
 const { OFFICIAL_ORDER } = require('./modsconfig');
 
 /**
@@ -24,14 +24,16 @@ function sortMods(active, byId, gameVer) {
   const nameOf = (id) => ((byId.get(id) && byId.get(id).name) || id).toLowerCase();
 
   const after = new Map(ids.map((id) => [id, new Set()])); // a -> mods that must come after a
+  // an id in a rule may be written without the suffix RimWorld adds to Workshop copies (_steam), so match any spelling that is active
+  const activeFor = (id) => aliasesOf(id).filter((x) => set.has(x));
   const addEdge = (a, b) => {
-    if (a !== b && set.has(a) && set.has(b)) after.get(a).add(b);
+    for (const x of activeFor(a)) for (const y of activeFor(b)) if (x !== y) after.get(x).add(y);
   };
   for (const id of ids) {
     const m = byId.get(id);
     if (!m) continue;
     for (const d of depsFor(m, gameVer)) {
-      if (set.has(d.packageId)) addEdge(d.packageId, id);
+      if (activeFor(d.packageId).length) addEdge(d.packageId, id);
       else for (const alt of d.alternatives || []) addEdge(alt, id);
     }
     for (const a of loadAfterFor(m, gameVer)) addEdge(a, id);
@@ -89,9 +91,13 @@ function sortMods(active, byId, gameVer) {
       if (pick === null || better(id, pick)) pick = id;
     }
     if (pick === null) {
-      cycles = ids.filter((id) => !done.has(id));
-      order.push(...cycles);
-      break;
+      // Only loops are left. Break the loop at the mod with the fewest unmet requirements and carry on,
+      // so one bad pair of rules cannot leave the rest of the list unsorted.
+      for (const id of ids) {
+        if (done.has(id)) continue;
+        if (pick === null || indeg.get(id) < indeg.get(pick) || (indeg.get(id) === indeg.get(pick) && better(id, pick))) pick = id;
+      }
+      if (!cycles.length) cycles = ids.filter((id) => !done.has(id)); // everything caught in or behind the loop
     }
     done.add(pick);
     order.push(pick);

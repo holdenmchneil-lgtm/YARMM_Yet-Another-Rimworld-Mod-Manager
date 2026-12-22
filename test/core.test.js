@@ -679,3 +679,60 @@ test('rating is read from an item page', () => {
   assert.deepEqual(workshop.parseRatingPage(html), { stars: 5, count: 1230 });
   assert.equal(workshop.parseRatingPage('<p>nothing</p>'), null);
 });
+
+// ---------- exe / folder detection, conflicts, order warnings ----------
+const fsx = require('node:fs');
+const osx = require('node:os');
+const pathx = require('node:path');
+const pathsx = require('../src/core/paths');
+const mkGame = (files, dirs = ['Data/Core', 'Mods']) => {
+  const d = fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'yarmm-'));
+  for (const x of dirs) fsx.mkdirSync(pathx.join(d, x), { recursive: true });
+  for (const [n, c] of Object.entries(files)) fsx.writeFileSync(pathx.join(d, n), c || '');
+  return d;
+};
+
+test('findExe: GOG info file, usual names, any exe with a matching _Data folder, and never an uninstaller', () => {
+  const gog = mkGame({ 'goggame-123.info': JSON.stringify({ playTasks: [{ isPrimary: true, path: 'Launcher.exe' }] }), 'Launcher.exe': '', 'RimWorldWin64.exe': '', 'unins000.exe': '' });
+  assert.equal(pathx.basename(pathsx.findExe(gog)), 'Launcher.exe');
+  const usual = mkGame({ 'rimworldwin64.EXE': '', 'unins000.exe': '' });
+  assert.equal(pathx.basename(pathsx.findExe(usual)).toLowerCase(), 'rimworldwin64.exe');
+  const odd = mkGame({ 'Game.exe': '', 'unins000.exe': '', 'UnityCrashHandler64.exe': '' }, ['Data/Core', 'Game_Data']);
+  assert.equal(pathx.basename(pathsx.findExe(odd)), 'Game.exe');
+  assert.equal(pathsx.findExe(mkGame({ 'unins000.exe': '' })), '');
+  assert.equal(pathsx.findExe(''), '');
+});
+
+test('resolveGameDir accepts the install folder, its parent, a child, or a Data/Mods folder', () => {
+  const game = mkGame({});
+  assert.equal(pathsx.resolveGameDir(game), game);
+  assert.equal(pathsx.resolveGameDir(pathx.join(game, 'Mods')), game);
+  assert.equal(pathsx.resolveGameDir(pathx.join(game, 'Data')), game);
+  const parent = fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'yarmm-'));
+  fsx.mkdirSync(pathx.join(parent, 'Rimworld', 'Data', 'Core'), { recursive: true });
+  assert.equal(pathsx.resolveGameDir(parent), pathx.join(parent, 'Rimworld'));
+  assert.equal(pathsx.resolveGameDir(fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'yarmm-'))), '');
+});
+
+test('registry entries carry the exe path too', () => {
+  const out = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\GOG.com\\Games\\1\n    gameName    REG_SZ    RimWorld\n    path    REG_SZ    E:\\Games\\Rimworld\n    exe    REG_SZ    E:\\Games\\Rimworld\\RimWorldWin64.exe\n';
+  assert.deepEqual(pathsx.parseRegEntries(out), [{ path: 'E:\\Games\\Rimworld', exe: 'E:\\Games\\Rimworld\\RimWorldWin64.exe' }]);
+});
+
+test('validate reports conflicts, load-order problems, missing core and _steam spellings', () => {
+  const mk = (id, o = {}) => parseAbout(about({ id, ...o }));
+  const a = mk('a.one', { after: ['b.two'] });
+  const b = mk('b.two');
+  const c = parseAbout('<ModMetaData><name>C</name><packageId>c.three</packageId><incompatibleWith><li>a.one</li></incompatibleWith></ModMetaData>');
+  const d = mk('d.four', { deps: [{ id: 'e.five' }] });
+  const e = mk('e.five_steam');
+  const mods = [a, b, c, d, e];
+  const byId = indexById(mods);
+  const issues = validate(['a.one', 'b.two', 'c.three', 'd.four', 'e.five_steam'], byId, '1.5', mods);
+  const kinds = issues.map((i) => i.kind).sort();
+  assert.ok(kinds.includes('core') && kinds.includes('conflict') && kinds.includes('order'));
+  assert.ok(!kinds.includes('dependency')); // e.five is satisfied by the _steam copy
+  assert.equal(issues.find((i) => i.kind === 'order').fix.sort, true);
+  const ok = validate(['ludeon.rimworld', 'b.two', 'a.one'], new Map([...byId, ['ludeon.rimworld', mk('ludeon.rimworld')]]), '1.5', mods);
+  assert.deepEqual(ok.filter((i) => i.kind === 'order' || i.kind === 'conflict'), []);
+});
