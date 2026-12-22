@@ -54,9 +54,13 @@ npm test         # run the unit tests
 npm run dist     # build the Windows executables into dist/
 ```
 
-Releases are built by GitHub Actions: pushing a tag such as `v0.2.6` builds both `.exe` files and attaches them to a GitHub Release. `HANDOFF.md` describes the code layout, what is untested, and the roadmap.
+Releases are built by GitHub Actions: pushing a tag such as `v0.2.7` builds both `.exe` files and attaches them to a GitHub Release. `HANDOFF.md` describes the code layout, what is untested, and the roadmap.
 
 ## Changelog
+
+### 0.2.7
+- Security update of the libraries inside the app: Electron 33 to 45 and fast-xml-parser 4 to 5 (fixes the known vulnerabilities in the app itself). The HTML parser used for Steam pages (parse5 and css-what) is also forced to its patched versions.
+- The remaining audit warnings are all inside `electron-builder`, the tool that builds the installer. It never ships in the app and only runs on the build machine; it will update when electron-builder publishes a fix.
 
 ### 0.2.6
 - Publisher is now BubbaNak-LLM (holdenmchneil-lgtm) in the installer and the file properties, and in the license.

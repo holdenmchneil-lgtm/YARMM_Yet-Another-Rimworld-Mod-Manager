@@ -1,6 +1,6 @@
 {
   "name": "yarmm",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "YARMM - Yet Another Rimworld Mod Manager (GOG-friendly): Workshop search/download via SteamCMD, enable/disable mods, modlists",
   "main": "main.js",
   "scripts": {
@@ -11,10 +11,10 @@
   "dependencies": {
     "adm-zip": "^0.6.1",
     "cheerio": "^1.0.0",
-    "fast-xml-parser": "^4.5.0"
+    "fast-xml-parser": "^5.12.1"
   },
   "devDependencies": {
-    "electron": "^33.0.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   },
   "license": "MIT",
@@ -64,5 +64,9 @@
       "artifactName": "YARMM-${version}-portable.${ext}"
     },
     "copyright": "Copyright © 2026 BubbaNak-LLM (holdenmchneil-lgtm)"
+  },
+  "overrides": {
+    "parse5": "^8.1.1",
+    "css-what": "^8.1.0"
   }
 }

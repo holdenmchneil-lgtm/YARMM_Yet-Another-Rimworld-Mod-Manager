@@ -2,7 +2,13 @@
 
 Repo: https://github.com/holdenmchneil-lgtm/YARMM_Yet-Another-Rimworld-Mod-Manager (PUBLIC since v0.2.6, branch master). Local folder: E:\Games\Rimworld\modmanager\rimworld-modmgr (folder name is only local).
 
-## Milestone 13 (latest, v0.2.6)
+## Dependency/CI state (Dec 22, v0.2.7)
+- v0.2.7 is a security-only release. package.json: electron ^45.8.2 (supersedes the Dependabot Electron 42 PR, which should be closed), fast-xml-parser ^5.12.1, and an `overrides` block forcing parse5 ^8.1.1 and css-what ^8.1.0 under cheerio (cheerio 1.2.0 is the latest and still pins the vulnerable versions). npm audit went from 20-28 down to 10; the 10 left are all inside electron-builder (tar, plist, minimatch, semver; dev tooling, never shipped). Do NOT try `npm audit fix --force`: it wants to DOWNGRADE electron-builder to 24 and cheerio to 0.22. Re-check when electron-builder releases a fix.
+- Verified in sandbox: `npm ci`, 46 tests pass, cheerio parses fixtures with parse5 8, Electron 45 starts headless under Xvfb for 25 s with no errors. Not verified: Windows window, `npm run dist` with Electron 45, live Steam pages with parse5 8 / css-what 8 (the first thing to check if Workshop browsing breaks: remove the `overrides` block and re-run `npm install`).
+- master also has Dependabot bumps (adm-zip 0.6.1, electron-builder 26.18) and CodeQL autofixes (main.js `description` escaping, exact-host check in test, `permissions: contents: read` in ci.yml). NEVER overwrite the user's package.json/lock with older copies; this working copy is synced to master.
+- The user was on local master that was behind GitHub (push rejected: fetch first). Recovery given: back up branch, `git reset --hard origin/master`, extract the zip over it.
+
+## Milestone 13 (v0.2.6)
 - Publisher/author is `BubbaNak-LLM (holdenmchneil-lgtm)` (package.json `author`, `build.copyright`, LICENSE). It is only file/installer metadata: the exes are still unsigned, so SmartScreen can still warn. Repo is now public.
 - Standing rule from the user: every change updates README (features, text) AND the README changelog, and Claude bumps the version itself.
 
