@@ -1,6 +1,6 @@
 {
   "name": "yarmm",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "YARMM - Yet Another Rimworld Mod Manager (GOG-friendly): Workshop search/download via SteamCMD, enable/disable mods, modlists",
   "main": "main.js",
   "scripts": {
@@ -67,6 +67,10 @@
   },
   "overrides": {
     "parse5": "^8.1.1",
-    "css-what": "^8.1.0"
+    "css-what": "^8.1.0",
+    "tar": "^8.0.2",
+    "minimatch": "^11.0.2",
+    "plist": "^5.0.1",
+    "semver": "^7.8.6"
   }
 }

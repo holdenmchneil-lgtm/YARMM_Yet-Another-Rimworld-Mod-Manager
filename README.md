@@ -54,9 +54,12 @@ npm test         # run the unit tests
 npm run dist     # build the Windows executables into dist/
 ```
 
-Releases are built by GitHub Actions: pushing a tag such as `v0.2.7` builds both `.exe` files and attaches them to a GitHub Release. `HANDOFF.md` describes the code layout, what is untested, and the roadmap.
+Releases are built by GitHub Actions: pushing a tag such as `v0.2.8` builds both `.exe` files and attaches them to a GitHub Release. `HANDOFF.md` describes the code layout, what is untested, and the roadmap.
 
 ## Changelog
+
+### 0.2.8
+- Cleared the last security warnings (all were in the installer-building tool, never in the app itself) by forcing patched versions of tar, minimatch, plist and semver. `npm audit` now reports 0 vulnerabilities. The installer-building process was test-packaged with these versions.
 
 ### 0.2.7
 - Security update of the libraries inside the app: Electron 33 to 45 and fast-xml-parser 4 to 5 (fixes the known vulnerabilities in the app itself). The HTML parser used for Steam pages (parse5 and css-what) is also forced to its patched versions.
