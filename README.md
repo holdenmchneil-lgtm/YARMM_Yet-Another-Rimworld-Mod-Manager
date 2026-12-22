@@ -15,7 +15,7 @@ Get the latest Windows build from the **[Releases page](https://github.com/holde
 - `YARMM-<version>-portable.exe`: a single file, no install. Just run it.
 - `YARMM-Setup-<version>.exe`: a normal installer.
 
-The files are not code-signed, so Windows SmartScreen shows "unknown publisher". Choose **More info**, then **Run anyway**.
+The publisher is listed as **BubbaNak-LLM (holdenmchneil-lgtm)** in the installer and the file properties. The files are not code-signed, though, so Windows SmartScreen may still warn about an unknown publisher the first time. Choose **More info**, then **Run anyway**.
 
 ## What it does
 
@@ -54,9 +54,13 @@ npm test         # run the unit tests
 npm run dist     # build the Windows executables into dist/
 ```
 
-Releases are built by GitHub Actions: pushing a tag such as `v0.2.5` builds both `.exe` files and attaches them to a GitHub Release. `HANDOFF.md` describes the code layout, what is untested, and the roadmap.
+Releases are built by GitHub Actions: pushing a tag such as `v0.2.6` builds both `.exe` files and attaches them to a GitHub Release. `HANDOFF.md` describes the code layout, what is untested, and the roadmap.
 
 ## Changelog
+
+### 0.2.6
+- Publisher is now BubbaNak-LLM (holdenmchneil-lgtm) in the installer and the file properties, and in the license.
+- The repository is public, so the Releases page and download links work for everyone.
 
 ### 0.2.5
 - Core and all installed DLC are switched on by default, including when you load a modlist, and only come off if you switch them off by hand.

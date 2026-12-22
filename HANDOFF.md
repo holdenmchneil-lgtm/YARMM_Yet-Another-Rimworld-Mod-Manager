@@ -1,8 +1,12 @@
 # HANDOFF (single file, replaced each milestone)
 
-Repo: https://github.com/holdenmchneil-lgtm/YARMM_Yet-Another-Rimworld-Mod-Manager (private, branch master). Local folder: E:\Games\Rimworld\modmanager\rimworld-modmgr (folder name is only local).
+Repo: https://github.com/holdenmchneil-lgtm/YARMM_Yet-Another-Rimworld-Mod-Manager (PUBLIC since v0.2.6, branch master). Local folder: E:\Games\Rimworld\modmanager\rimworld-modmgr (folder name is only local).
 
-## Milestone 12 (latest, v0.2.5)
+## Milestone 13 (latest, v0.2.6)
+- Publisher/author is `BubbaNak-LLM (holdenmchneil-lgtm)` (package.json `author`, `build.copyright`, LICENSE). It is only file/installer metadata: the exes are still unsigned, so SmartScreen can still warn. Repo is now public.
+- Standing rule from the user: every change updates README (features, text) AND the README changelog, and Claude bumps the version itself.
+
+## Milestone 12 (v0.2.5)
 - Official content (Core + installed DLC) is on by default at all times: `ensureOfficial` in `src/core/official.js`, called through IPC `mods:withOfficial` on library load, when loading a modlist/collection, and when enabling an official mod. Only a manual disable (the - button) turns one off; that is remembered in settings.json as `disabledOfficial` (`official:set`). "Disable all" and bulk disable never touch official content.
 - `writeConfig`/`finalOrder` (`src/core/modsconfig.js`) no longer force Core and DLC to the top or add Core: the order given is written exactly, so mods with loadBefore core stay before it. If Core is off, the Problems panel shows an error.
 - README rewritten for GitHub (icon, features, download link, LLM/open-source note, changelog); MIT `LICENSE` added. Keep the README changelog updated with each release.
@@ -17,7 +21,7 @@ Repo: https://github.com/holdenmchneil-lgtm/YARMM_Yet-Another-Rimworld-Mod-Manag
 
 ## Milestone 9 (includes the full rename to YARMM)
 - Renamed to YARMM - Yet Another Rimworld Mod Manager (window title, header, README, package productName). npm package name is `yarmm`; settings, modlists and SteamCMD live in `%APPDATA%\YARMM` (the old `%APPDATA%\rimworld-modmgr` folder is no longer used and can be deleted; settings must be re-entered). SteamCMD staging folder is `_yarmm_staging` next to the game folder.
-- Release pipeline: `electron-builder` config in package.json (`npm run dist` -> `dist/YARMM-<ver>-portable.exe` + `YARMM-Setup-<ver>.exe`, unsigned). `.github/workflows/ci.yml` runs tests on push/PR; `.github/workflows/release.yml` builds and publishes a GitHub Release when a `v*` tag is pushed. Version is 0.2.5 (the v0.2.0 release build failed: `${target}` is not a valid electron-builder macro, fixed with per-target artifactName). NOT run yet (sandbox is Linux with no GitHub Actions), so the first tag push is the real test. `.gitignore` added (node_modules, dist).
+- Release pipeline: `electron-builder` config in package.json (`npm run dist` -> `dist/YARMM-<ver>-portable.exe` + `YARMM-Setup-<ver>.exe`, unsigned). `.github/workflows/ci.yml` runs tests on push/PR; `.github/workflows/release.yml` builds and publishes a GitHub Release when a `v*` tag is pushed. Version is 0.2.6 (the v0.2.0 release build failed: `${target}` is not a valid electron-builder macro, fixed with per-target artifactName). NOT run yet (sandbox is Linux with no GitHub Actions), so the first tag push is the real test. `.gitignore` added (node_modules, dist).
 - App icon: `YARMM-Icon.png` (1024px source, transparent corners) -> `build/icon.ico` (16-256) for the exe/installer (`build.win.icon`) and `build/icon.png` for the window (`main.js`). Regenerate both from the PNG if the art changes.
 - Collection detail never shows Subscribers (filtered in `collectionDetail`).
 - Mac version: NOT built. Notes: electron-builder `--mac` on a macos-latest runner; GOG/Steam detection in `src/core/paths.js` is Windows registry based; Mac ModsConfig is `~/Library/Application Support/RimWorld/Config`; game is an .app bundle (`Contents/MacOS/RimWorldMac`); SteamCMD needs the osx tarball + `steamcmd.sh` in `src/core/steamcmd.js`; `driveRoot` in main.js is Windows-specific; unsigned apps hit Gatekeeper (right-click Open) unless notarized ($99/yr Apple Developer account); needs a Mac tester.
