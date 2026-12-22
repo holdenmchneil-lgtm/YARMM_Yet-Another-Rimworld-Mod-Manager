@@ -623,13 +623,14 @@ test('Most popular for collections ranks by rating and favorites, honours the ti
   let apiCalls = 0;
   global.fetch = async (url, opts = {}) => {
     const u = String(url);
-    if (u.includes('api.steampowered.com')) {
+    const parsed = new URL(u);
+    if (parsed.hostname === 'api.steampowered.com') {
       apiCalls++;
       const ids = [...String(opts.body || '').matchAll(/publishedfileids%5B\d+%5D=(\d+)/g)].map((m) => Number(m[1]));
       return { ok: true, status: 200, json: async () => ({ response: { publishedfiledetails: ids.map((id) => ({ publishedfileid: String(id), result: 1, lifetime_favorited: id * 10, time_updated: Math.floor(nowSec - id * 3600) })) } }) };
     }
     urls.push(u);
-    const page = Number(new URL(u).searchParams.get('p'));
+    const page = Number(parsed.searchParams.get('p'));
     const tiles = page === 1 ? Array.from({ length: 30 }, (_, i) => i + 1).map((id) => `<div class="workshopItem"><a class="ugc" data-publishedfileid="${id}"></a><div class="workshopItemTitle">C${id}</div><img class="fileRating" src="https://x/${(id % 5) + 1}-star_large.png"></div>`).join('') : '';
     return { ok: true, status: 200, text: async () => tiles };
   };
