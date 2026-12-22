@@ -710,7 +710,7 @@ test('resolveGameDir accepts the install folder, its parent, a child, or a Data/
   assert.equal(pathsx.resolveGameDir(pathx.join(game, 'Data')), game);
   const parent = fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'yarmm-'));
   fsx.mkdirSync(pathx.join(parent, 'Rimworld', 'Data', 'Core'), { recursive: true });
-  assert.equal(pathsx.resolveGameDir(parent), pathx.join(parent, 'Rimworld'));
+  assert.equal(pathsx.resolveGameDir(parent).toLowerCase(), pathx.join(parent, 'Rimworld').toLowerCase()); // Windows ignores folder-name case
   assert.equal(pathsx.resolveGameDir(fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'yarmm-'))), '');
 });
 
